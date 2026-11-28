@@ -4,7 +4,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/');
   await expect(
     page.getByRole('button', { name: 'Lights Out', exact: true }),
-  ).toBeEnabled();
+  ).toBeDisabled();
 });
 
 test('overview is usable, selects categories, and supports light appearance', async ({
@@ -20,10 +20,10 @@ test('overview is usable, selects categories, and supports light appearance', as
   await expect(page.locator('.website-row')).toHaveCount(4);
   await expect(page.locator('.focus-footnote')).toContainText('1 category');
   await page
-    .getByRole('switch', { name: 'Include Instagram', exact: true })
+    .getByRole('checkbox', { name: 'Include Instagram', exact: true })
     .click();
   await expect(
-    page.getByRole('switch', { name: 'Include Instagram', exact: true }),
+    page.getByRole('checkbox', { name: 'Include Instagram', exact: true }),
   ).not.toBeChecked();
   await page.getByRole('button', { name: 'Toggle color theme' }).click();
   await expect(page.locator('.app-shell')).toHaveClass(/light/);
@@ -35,7 +35,7 @@ test('overview is usable, selects categories, and supports light appearance', as
 test('website CRUD, normalization, clipboard between categories and undo', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: 'Add website', exact: true }).click();
+  await page.getByRole('button', { name: 'Add element', exact: true }).click();
   await page
     .getByLabel('Website address')
     .fill('https://www.example.com/a/path?hello=world');
@@ -76,14 +76,19 @@ test('website CRUD, normalization, clipboard between categories and undo', async
   await page.keyboard.press('Control+v');
   await expect(page.locator('.website-row')).toHaveCount(4);
   await page.reload();
-  await expect(page.locator('.website-row')).toHaveCount(10);
+  await expect(page.locator('.website-row')).toHaveCount(4);
 });
 
 test('reflection steps and exact phrase protect early unlock', async ({
   page,
 }) => {
   await page
-    .getByRole('button', { name: 'Unlock protection', exact: true })
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
     .click();
   await page.getByLabel('Unlock waiting period').selectOption('0');
   await page.getByRole('button', { name: 'Overview', exact: false }).click();
@@ -96,7 +101,7 @@ test('reflection steps and exact phrase protect early unlock', async ({
     'Social media',
   );
   await page
-    .getByRole('switch', { name: 'Include Instagram', exact: true })
+    .getByRole('checkbox', { name: 'Include Instagram', exact: true })
     .click();
   await expect(
     page.locator('.website-row').filter({ hasText: 'Instagram' }),

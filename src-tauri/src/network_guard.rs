@@ -63,13 +63,14 @@ pub struct Lease {
 }
 impl Lease {
     pub fn step(&mut self, now: i64, observed_until: Option<i64>, heartbeat_healthy: bool) -> bool {
-        self.locked_until = self.locked_until.min(now + 26 * 60 * 60 * 1000);
+        // A weekly opening can disappear in a DST gap; retain its fixed next-week release.
+        self.locked_until = self.locked_until.min(now + 16 * 24 * 60 * 60 * 1000);
         if self.locked_until <= now {
             self.locked_until = 0;
             self.latched = false;
         }
         if let Some(end) = observed_until {
-            if end > now && end <= now + 26 * 60 * 60 * 1000 {
+            if end > now && end <= now + 16 * 24 * 60 * 60 * 1000 {
                 self.locked_until = self.locked_until.max(end);
             }
         }
@@ -112,9 +113,9 @@ pub fn status() -> GuardStatus {
     if s.installed && !s.running && s.error.is_empty() {
         s.error = "The Windows network guard is not responding.".into();
     }
-    if s.running && !crate::bridge::version(&s.version).is_some_and(|v| v[0] == 1 && v[1] == 3) {
+    if s.running && !crate::bridge::version(&s.version).is_some_and(|v| v[0] == 1 && v[1] >= 5) {
         s.error =
-            "Update the Windows service for category timers before enabling strict protection."
+            "Update the Windows service to support availability windows before enabling strict protection."
                 .into();
     }
     if !s.data_path.is_empty() && Path::new(&s.data_path) != crate::data_dir() {
@@ -562,5 +563,14 @@ mod tests {
         let mut lease = Lease::default();
         assert!(!lease.step(100, Some(i64::MAX), false));
         assert_eq!(lease.locked_until, 0);
+    }
+    #[test]
+    fn weekly_availability_lease_is_finite_and_releases_at_its_recorded_opening() {
+        let mut lease = Lease::default();
+        let end = 100 + 7 * 24 * 60 * 60 * 1000;
+        assert!(!lease.step(100, Some(end), true));
+        assert!(lease.step(200, None, false));
+        assert_eq!(lease.locked_until, end);
+        assert!(!lease.step(end, None, false));
     }
 }

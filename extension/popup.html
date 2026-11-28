@@ -21,11 +21,14 @@
       <div class="quick-add-panel">
         <span class="quick-label">ADD THE WEBSITE YOU’RE ON</span
         ><strong id="current-domain">Choose a website tab</strong>
-        <p id="quick-hint">
-          Then choose its category. Alt + Shift + L opens this popup.
-        </p>
+        <p id="quick-hint">Choose a category to add this website.</p>
+        <p id="quick-membership" role="status"></p>
         <div id="quick-categories"></div>
         <p id="quick-result" role="status"></p>
+      </div>
+      <div class="shortcut-row">
+        <span>Quick add · <b id="shortcut-value">Checking...</b></span
+        ><button id="edit-shortcut">Edit shortcut ↗</button>
       </div>
       <section>
         <div class="number" id="count">0</div>
@@ -33,6 +36,7 @@
         <div id="timer"></div>
       </section>
       <div id="domains"></div>
+      <p id="plugin-status" hidden role="status"></p>
       <p id="error" hidden></p>
       <button id="reconnect">Reconnect to desktop <span>↗</span></button>
       <button id="update-companion" class="update-button">

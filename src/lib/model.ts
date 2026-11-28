@@ -1,4 +1,18 @@
+import {
+  defaultPluginOptions,
+  type PluginOptions,
+  type PluginBinding,
+} from './plugins';
+import {
+  scheduleActive as activeSchedule,
+  scheduleOccurrenceEnd as occurrenceEnd,
+  scheduledSites as sitesForSchedule,
+  scheduledApps as appsForSchedule,
+  scheduleCategoryIds as categoriesForSchedule,
+  scheduleBoundaries,
+} from '../../extension/schedules.js';
 export type Category = {
+  plugins?: PluginBinding[];
   id: string;
   name: string;
   color: string;
@@ -12,21 +26,39 @@ export type Site = {
   domain: string;
   categoryId: string;
   enabled: boolean;
+  categoryDisabled?: boolean;
   customIcon?: string;
+  createdAt?: number;
   durationMinutes?: number;
   paths?: string[];
   exceptions?: string[];
 };
-export type RuleOptions = { keywordMatch: 'substring' | 'word'; keywordScope: 'url' | 'search' };
-export type SiteRule = { domain: string; paths: string[]; exceptions: string[] };
+export type RuleOptions = {
+  keywordMatch: 'substring' | 'word';
+  keywordScope: 'url' | 'search';
+};
+export type SiteRule = {
+  domain: string;
+  paths: string[];
+  exceptions: string[];
+};
 export type KeywordPolicy = RuleOptions & { words: string[] };
-export type FocusProfile = { id: string; name: string; icon: string; color: string; entries: { categoryId: string; durationMinutes: number }[] };
+export type FocusProfile = {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  entries: { categoryId: string; durationMinutes: number }[];
+};
 export type Application = {
   id: string;
   name: string;
   path: string;
   categoryId: string;
   enabled: boolean;
+  categoryDisabled?: boolean;
+  durationMinutes?: number;
+  createdAt?: number;
 };
 export type Protection = {
   phraseEnabled: boolean;
@@ -68,7 +100,15 @@ export type Schedule = {
   start: string;
   end: string;
   enabled: boolean;
+  allDay?: boolean;
+  activeUntil?: number;
   skipUntil?: number;
+  mode?: 'block' | 'allow' | 'once';
+  siteIds?: string[];
+  appIds?: string[];
+  startsAt?: number;
+  endsAt?: number;
+  batchId?: string;
 };
 export type SessionLog = {
   id: string;
@@ -81,7 +121,40 @@ export type SessionLog = {
   categoryIds?: string[];
   label?: string;
 };
+export type FocusAction = {
+  id: string;
+  label: string;
+  categoryIds: string[];
+  siteIds: string[];
+  appIds: string[];
+  profileId?: string;
+  profileEntries?: FocusProfile['entries'];
+  mode: 'duration' | 'until' | 'delay';
+  durationMinutes: number;
+  clock?: string;
+  delayMinutes?: number;
+};
+export type Experience = {
+  density: 'comfortable' | 'compact';
+  textScale: number;
+  highContrast: boolean;
+  pins: FocusAction[];
+  recents: FocusAction[];
+  onboardingDismissed: boolean;
+  warningMinutes: number;
+};
+export const defaultExperience: Experience = {
+  density: 'comfortable',
+  textScale: 100,
+  highContrast: false,
+  pins: [],
+  recents: [],
+  onboardingDismissed: false,
+  warningMinutes: 0,
+};
 export type Settings = {
+  pluginSettings: Record<string, PluginOptions>;
+  experience: Experience;
   theme: 'dark' | 'light' | 'system';
   accent: string;
   protection: Protection;
@@ -90,10 +163,13 @@ export type Settings = {
   durationPresets: number[];
   durationUsage: Record<string, number>;
   websiteIcons: 'svg' | 'custom';
+  websiteFavicons: boolean;
   keywordFilterEnabled: boolean;
   blockedKeywords: string[];
   strictNetworkGuard: boolean;
   ruleDefaults: RuleOptions;
+  completionChime: boolean;
+  appBlockSound: boolean;
 };
 export type AppState = {
   version: number;
@@ -107,6 +183,7 @@ export type AppState = {
   history: SessionLog[];
   settings: Settings;
   profiles: FocusProfile[];
+  elementOrder: string[];
 };
 export type UnlockProgress = { step: number; readyAt: number; total: number };
 export const uid = () => crypto.randomUUID();
@@ -243,7 +320,12 @@ export const defaultState: AppState = {
   sessions: [],
   history: [],
   profiles: [],
+  elementOrder: [],
   settings: {
+    completionChime: false,
+    appBlockSound: true,
+    pluginSettings: {},
+    experience: structuredClone(defaultExperience),
     theme: 'dark',
     accent: accents[0],
     testMode: false,
@@ -251,10 +333,11 @@ export const defaultState: AppState = {
     durationPresets: [25, 45, 60],
     durationUsage: {},
     websiteIcons: 'svg',
+    websiteFavicons: false,
     keywordFilterEnabled: false,
     blockedKeywords: ['porn', 'sex', 'hentai', 'fuck'],
     strictNetworkGuard: false,
-    ruleDefaults: {keywordMatch: 'substring', keywordScope: 'url'},
+    ruleDefaults: { keywordMatch: 'substring', keywordScope: 'url' },
     protection: {
       phraseEnabled: true,
       phrase: 'I am choosing distraction over my goals.',
@@ -264,59 +347,59 @@ export const defaultState: AppState = {
   },
 };
 
-export function normalizeDomain(value: string): string {
-  const input = value.trim();
-  if (!input || input.length > 2048)
-    throw new Error('Enter a website, like youtube.com.');
-  let url: URL;
-  try {
-    url = new URL(
-      /^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : `https://${input}`,
-    );
-  } catch {
-    throw new Error('That website does not look right. Try example.com.');
-  }
-  const host = url.hostname
-    .toLowerCase()
-    .replace(/^www\./, '')
-    .replace(/\.$/, '');
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    !/^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/.test(
-      host,
-    )
-  )
-    throw new Error('Enter a valid public domain, like example.com.');
-  return host;
-}
+export { normalizeSiteAddress as normalizeDomain } from '../../extension/site-address.js';
 export function scheduleActive(schedule: Schedule, now = new Date()): boolean {
-  if (
-    !schedule.enabled ||
-    schedule.start === schedule.end ||
-    (schedule.skipUntil || 0) > now.getTime()
-  )
-    return false;
-  const time = now.getHours() * 60 + now.getMinutes();
-  const [sh, sm] = schedule.start.split(':').map(Number);
-  const [eh, em] = schedule.end.split(':').map(Number);
-  const start = sh * 60 + sm,
-    end = eh * 60 + em;
-  if (start < end)
-    return schedule.days.includes(now.getDay()) && time >= start && time < end;
-  return (
-    (schedule.days.includes(now.getDay()) && time >= start) ||
-    (schedule.days.includes((now.getDay() + 6) % 7) && time < end)
+  return activeSchedule(schedule, now);
+}
+export function scheduledSites(state: AppState, schedule: Schedule): Site[] {
+  return sitesForSchedule(state, schedule);
+}
+export function scheduledApps(
+  state: AppState,
+  schedule: Schedule,
+): Application[] {
+  return appsForSchedule(state, schedule);
+}
+export function scheduleCategoryIds(
+  state: AppState,
+  schedule: Schedule,
+): string[] {
+  return categoriesForSchedule(state, schedule);
+}
+export function hasScheduleTargets(schedule: Schedule) {
+  return !!(
+    schedule.categoryIds.length ||
+    schedule.siteIds?.length ||
+    schedule.appIds?.length
   );
+}
+export function pruneScheduleTargets(state: AppState) {
+  state.schedules = state.schedules
+    .map((s) => {
+      const categoryIds = s.categoryIds.filter((id) =>
+          state.categories.some((c) => c.id === id),
+        ),
+        siteIds = (s.siteIds || []).filter((id) =>
+          state.sites.some((x) => x.id === id),
+        ),
+        appIds = (s.appIds || []).filter((id) =>
+          state.apps.some((x) => x.id === id),
+        );
+      if (
+        categoryIds.length === s.categoryIds.length &&
+        siteIds.length === (s.siteIds || []).length &&
+        appIds.length === (s.appIds || []).length
+      )
+        return s;
+      return { ...s, categoryIds, siteIds, appIds };
+    })
+    .filter(hasScheduleTargets);
 }
 export function blockedDomains(state: AppState, now = Date.now()): Set<string> {
   const result = new Set(activeSessions(state, now).flatMap((s) => s.domains));
   for (const schedule of state.schedules)
     if (scheduleActive(schedule, new Date(now))) {
-      state.sites
-        .filter((s) => schedule.categoryIds.includes(s.categoryId))
-        .forEach((s) => result.add(s.domain));
+      scheduledSites(state, schedule).forEach((s) => result.add(s.domain));
     }
   return result;
 }
@@ -324,14 +407,7 @@ export function scheduleOccurrenceEnd(
   schedule: Schedule,
   now = new Date(),
 ): number {
-  const end = new Date(now);
-  const [h, m] = schedule.end.split(':').map(Number);
-  const minute = now.getHours() * 60 + now.getMinutes();
-  const [sh, sm] = schedule.start.split(':').map(Number);
-  if (schedule.start > schedule.end && minute >= sh * 60 + sm)
-    end.setDate(end.getDate() + 1);
-  end.setHours(h, m, 0, 0);
-  return end.getTime();
+  return occurrenceEnd(schedule, now);
 }
 export function blockedAppPaths(
   state: AppState,
@@ -342,9 +418,7 @@ export function blockedAppPaths(
   );
   for (const schedule of state.schedules)
     if (scheduleActive(schedule, new Date(now))) {
-      state.apps
-        .filter((a) => schedule.categoryIds.includes(a.categoryId))
-        .forEach((a) => paths.add(a.path));
+      scheduledApps(state, schedule).forEach((a) => paths.add(a.path));
     }
   return paths;
 }
@@ -373,6 +447,7 @@ export function hydrateState(raw: AppState): AppState {
     revision: raw.revision || 0,
     apps: raw.apps || [],
     profiles: raw.profiles || [],
+    elementOrder: raw.elementOrder || [],
     sessions: [
       ...(raw.sessions || []),
       ...(raw.session &&
@@ -388,6 +463,20 @@ export function hydrateState(raw: AppState): AppState {
     settings: {
       ...defaultState.settings,
       ...raw.settings,
+      experience: { ...defaultExperience, ...raw.settings.experience },
+      pluginSettings: Object.fromEntries(
+        [
+          ...new Set([
+            ...Object.keys(raw.settings.pluginSettings || {}),
+            ...raw.categories.flatMap((c) =>
+              (c.plugins || []).map((p) => p.pluginId),
+            ),
+          ]),
+        ].map((id) => [
+          id,
+          { ...defaultPluginOptions(), ...raw.settings.pluginSettings?.[id] },
+        ]),
+      ),
       savedAccents: raw.settings.savedAccents || [],
       durationPresets: raw.settings.durationPresets || [25, 45, 60],
       durationUsage: raw.settings.durationUsage || {},
@@ -445,24 +534,42 @@ export function inheritActiveCategories(
     s.categoryIds = ids;
     for (const site of next.sites)
       if (
+        !site.categoryDisabled &&
         ids.includes(site.categoryId) &&
         !before.sites.some(
           (old) =>
             old.id === site.id &&
             old.domain === site.domain &&
+            !old.categoryDisabled &&
             old.categoryId === site.categoryId,
         )
       ) {
+        s.siteRules ??= s.domains.map((domain) => ({
+          domain,
+          paths: [],
+          exceptions: [],
+        }));
+        const rule = {
+          domain: site.domain,
+          paths: [...(site.paths || [])],
+          exceptions: [...(site.exceptions || [])],
+        };
+        if (
+          !s.siteRules.some((r) => JSON.stringify(r) === JSON.stringify(rule))
+        )
+          s.siteRules.push(rule);
         s.domains = [...new Set([...s.domains, site.domain])];
         s.siteIds = [...new Set([...s.siteIds, site.id])];
       }
     for (const app of next.apps)
       if (
+        !app.categoryDisabled &&
         ids.includes(app.categoryId) &&
         !before.apps.some(
           (old) =>
             old.id === app.id &&
             old.path === app.path &&
+            !old.categoryDisabled &&
             old.categoryId === app.categoryId,
         )
       ) {
@@ -481,7 +588,7 @@ export function categoryLockedUntil(
     .map((s) => s.endsAt);
   for (const schedule of state.schedules)
     if (
-      schedule.categoryIds.includes(id) &&
+      scheduleCategoryIds(state, schedule).includes(id) &&
       scheduleActive(schedule, new Date(now))
     )
       ends.push(scheduleOccurrenceEnd(schedule, new Date(now)));
@@ -501,7 +608,9 @@ export function categoryPolicyLocked(
     ) ||
     (!state.settings.testMode &&
       state.schedules.some(
-        (s) => s.categoryIds.includes(id) && scheduleActive(s, new Date(now)),
+        (s) =>
+          scheduleCategoryIds(state, s).includes(id) &&
+          scheduleActive(s, new Date(now)),
       ))
   );
 }
@@ -528,21 +637,17 @@ export function formatTime(ms: number) {
 }
 export function nextScheduleLabel(schedules: Schedule[], now = new Date()) {
   const active = schedules.find((s) => scheduleActive(s, now));
-  if (active) return `${active.name} is active until ${active.end}`;
-  let closest: { schedule: Schedule; date: Date } | null = null;
-  for (const schedule of schedules.filter((s) => s.enabled))
-    for (let offset = 0; offset < 8; offset++) {
-      const date = new Date(now);
-      date.setDate(date.getDate() + offset);
-      const [h, m] = schedule.start.split(':').map(Number);
-      date.setHours(h, m, 0, 0);
-      if (
-        date > now &&
-        schedule.days.includes(date.getDay()) &&
-        (!closest || date < closest.date)
-      )
-        closest = { schedule, date };
-    }
-  if (!closest) return 'Give your best hours a little protection.';
-  return `${closest.schedule.name} · ${closest.date.toLocaleDateString('en', { weekday: 'short' })}, ${closest.schedule.start}`;
+  if (active)
+    return `${active.name} · locked until ${new Date(scheduleOccurrenceEnd(active, now)).toLocaleString('en', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+  const next = schedules
+    .filter((s) => s.enabled)
+    .map((schedule) => ({
+      schedule,
+      time: scheduleBoundaries(schedule, now)[0],
+    }))
+    .filter((s) => s.time)
+    .sort((a, b) => a.time - b.time)[0];
+  return next
+    ? `${next.schedule.name} · ${new Date(next.time).toLocaleString('en', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`
+    : 'Give your best hours a little protection.';
 }

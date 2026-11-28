@@ -12,7 +12,7 @@ async function seed(page: Page, customize: (s: AppState) => void = () => {}) {
   await page.reload();
   await expect(
     page.getByRole('button', { name: 'Lights Out', exact: true }),
-  ).toBeEnabled();
+  ).toBeDisabled();
 }
 async function createCurrentSchedule(page: Page, name = 'Current focus') {
   await page.getByRole('button', { name: /^Auto Lights Out/ }).click();
@@ -31,6 +31,16 @@ async function createCurrentSchedule(page: Page, name = 'Current focus') {
 test('custom colors are previewed, explicitly saved, and restored as palette swatches', async ({
   page,
 }) => {
+  const blueTints = (selector: string) =>
+    page.locator(selector).evaluateAll((elements) => {
+      const sample = document.createElement('canvas').getContext('2d')!;
+      return elements.map((element) => {
+        sample.fillStyle = getComputedStyle(element).backgroundColor;
+        sample.fillRect(0, 0, 1, 1);
+        const [red, green, blue] = sample.getImageData(0, 0, 1, 1).data;
+        return blue > green && blue > red;
+      });
+    });
   await seed(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page
@@ -63,7 +73,13 @@ test('custom colors are previewed, explicitly saved, and restored as palette swa
   await page
     .getByRole('button', { name: 'Accent color #a6d9ed', exact: true })
     .click();
+  await expect
+    .poll(() => blueTints('.theme-preview:not(.preview-light, .preview-system)'))
+    .toEqual([true]);
   await page.getByRole('button', { name: /Overview/ }).click();
+  await expect
+    .poll(() => blueTints('.app-shell, .sidebar, .focus-hero, .category-card'))
+    .toEqual([true, true, true, true, true, true]);
   await expect
     .poll(() =>
       page
@@ -171,7 +187,7 @@ test('scheduled categories include websites whose Overview switches are off', as
     .click();
   await expect(page.locator('.website-row.blocked-row')).toHaveCount(3);
   await expect(
-    page.getByRole('switch', { name: 'Include Netflix' }),
+    page.getByRole('checkbox', { name: 'Include Netflix' }),
   ).not.toBeChecked();
 });
 
@@ -183,6 +199,9 @@ test('saved durations rank by actual usage and remain available after reload', a
   await page.getByLabel('Custom duration in minutes').press('Tab');
   await page.getByRole('button', { name: 'Save custom duration' }).click();
   await expect(page.locator('.duration-options')).toContainText('90 min');
+  await page
+    .getByRole('checkbox', { name: 'Include Social media in next start' })
+    .click();
   await page.getByRole('button', { name: 'Lights Out', exact: true }).click();
   await page
     .getByRole('button', { name: 'End Social media timer', exact: true })
@@ -200,14 +219,13 @@ test('saved durations rank by actual usage and remain available after reload', a
   );
 });
 
-test('application selection participates in sessions and confirms before closing apps', async ({
+test('application timers start without a closing warning when no application is running', async ({
   page,
 }) => {
   await seed(page, (s) => (s.settings.testMode = true));
-  await page.getByRole('button', { name: /^Applications/ }).click();
-  await page
-    .getByRole('button', { name: 'Add application', exact: true })
-    .click();
+  await page.getByRole('button', { name: /Overview/ }).click();
+  await page.getByRole('button', { name: 'Add element', exact: true }).click();
+  await page.getByRole('button', { name: 'Application', exact: true }).click();
   await page
     .getByLabel('Application executable')
     .fill('C:\\Apps\\Game\\Game.exe');
@@ -215,22 +233,13 @@ test('application selection participates in sessions and confirms before closing
   await page
     .getByRole('button', { name: 'Save application', exact: true })
     .click();
-  await expect(page.locator('.application-row')).toContainText('My game');
+  await expect(page.locator('.application-element')).toContainText('My game');
   await page
     .getByRole('button', { name: 'Timer for My game', exact: true })
     .click();
   await page.getByRole('button', { name: 'Start timer', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Save any work');
-  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Timer for My game', exact: true })
-    .click();
-  await page.getByRole('button', { name: 'Start timer', exact: true }).click();
-  await page
-    .getByRole('button', { name: 'Start Lights Out', exact: true })
-    .click();
-  await expect(page.locator('.application-row')).toHaveClass(/blocked-row/);
-  await page.getByRole('button', { name: 'View all timers' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.application-element')).toHaveClass(/blocked-row/);
   await page
     .getByRole('button', { name: 'End My game timer', exact: true })
     .click();
@@ -238,6 +247,8 @@ test('application selection participates in sessions and confirms before closing
     .getByRole('dialog')
     .getByRole('button', { name: 'End test session', exact: true })
     .click();
-  await page.getByRole('button', { name: /^Applications/ }).click();
-  await expect(page.locator('.application-row')).not.toHaveClass(/blocked-row/);
+  await page.getByRole('button', { name: /Overview/ }).click();
+  await expect(page.locator('.application-element')).not.toHaveClass(
+    /blocked-row/,
+  );
 });

@@ -1,3 +1,4 @@
+import { ensurePluginModel } from './plugin-fixtures.mjs';
 import { chromium } from '@playwright/test';
 import { spawn, execFileSync } from 'node:child_process';
 import {
@@ -52,6 +53,11 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.getByRole('button', { name: 'Lights Out', exact: true }).waitFor();
   await page.waitForFunction(() => !!window.__TAURI_INTERNALS__);
+  assert.match(
+    page.url(),
+    /^(?:https?:\/\/tauri\.localhost|tauri:\/\/localhost)(?:\/|$)/,
+    'The desktop executable must load its bundled frontend',
+  );
   await page
     .locator('.category-nav')
     .getByRole('button', { name: /Social media/ })
@@ -62,6 +68,9 @@ try {
     .dragTo(page.locator('.website-row').nth(1), {
       targetPosition: { x: 90, y: 50 },
     });
+  await page.waitForFunction(() =>
+    document.querySelector('.website-row')?.textContent.includes('X / Twitter'),
+  );
   assert.match(
     await page.locator('.website-row').first().innerText(),
     /X \/ Twitter/,
@@ -86,6 +95,19 @@ try {
     return rawCall(command, args);
   };
   let state = await call('load_state');
+  await assert.rejects(
+    call('copy_element_address', { key: 'site:missing-fixture' }),
+    /Element not found/,
+  );
+  await assert.rejects(
+    call('reveal_application', { id: 'missing-fixture' }),
+    /Application not found/,
+  );
+  assert.equal(
+    state.settings.completionChime,
+    false,
+    'Completion sound must be opt-in',
+  );
   await writeFile(join(root, 'LockIN', 'bridge-heartbeat'), String(Date.now()));
   assert.equal(
     (await call('bridge_status')).connected,
@@ -156,8 +178,32 @@ try {
   const manifest = JSON.parse(
     await readFile(join(bundle.path, 'manifest.json'), 'utf8'),
   );
-  assert.equal(manifest.version, '1.3.1');
+  const { version } = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.equal(manifest.version, version);
   assert.ok(manifest.commands._execute_action);
+  const deadlineBeforeUpdate = state.sessions[0].endsAt;
+  const update = await call('start_component_update');
+  assert.equal(update.status, 'checking');
+  let updateResult;
+  const verificationDeadline = Date.now() + 24000;
+  do {
+    updateResult = JSON.parse(
+      await readFile(join(root, 'LockIN', 'component-update.json'), 'utf8'),
+    );
+    if (updateResult.status !== 'checking') break;
+    await new Promise((done) => setTimeout(done, 500));
+  } while (Date.now() < verificationDeadline);
+  assert.equal(
+    updateResult.status,
+    'rolled-back',
+    'An offline companion must trigger bundle recovery rather than report success',
+  );
+  assert.match(updateResult.message, /control request|did not verify/);
+  assert.equal(
+    (await call('load_state')).sessions[0].endsAt,
+    deadlineBeforeUpdate,
+    'Update recovery must preserve the running timer',
+  );
   await page
     .getByRole('button', { name: 'Select Quick added', exact: true })
     .waitFor();
@@ -191,6 +237,62 @@ try {
   });
   assert.equal(state.sessions.length, 0);
   assert.equal(state.history.length, 1);
+  state.settings.testMode = true;
+  state.profiles = [
+    {
+      id: 'profile-smoke',
+      name: 'Study',
+      icon: 'book',
+      color: '#c6b7f5',
+      entries: [
+        { categoryId: 'social', durationMinutes: 2 },
+        { categoryId: 'entertainment', durationMinutes: 5 },
+      ],
+    },
+  ];
+  state = await call('save_state', { state });
+  state = await call('start_profile', {
+    profileId: 'profile-smoke',
+    testMode: true,
+  });
+  assert.equal(state.sessions.length, 2);
+  assert.equal(state.sessions[0].endsAt - state.sessions[0].startedAt, 120000);
+  assert.equal(state.sessions[1].endsAt - state.sessions[1].startedAt, 300000);
+  const profileTimers = state.sessions.map((s) => s.id);
+  const profileBackup = await call('create_backup');
+  state.settings.theme = 'light';
+  state = await call('save_state', { state });
+  state = await call('restore_backup', { id: profileBackup.id });
+  assert.deepEqual(
+    state.sessions.map((s) => s.id),
+    profileTimers,
+    'Restoring cannot remove live profile timers',
+  );
+  for (const sessionId of profileTimers)
+    state = await call('finish_unlock', { sessionId, phrase: '' });
+  state.categories.push({
+    id: 'empty-fixture',
+    name: 'Empty fixture',
+    color: '#c6b7f5',
+    icon: 'layers',
+  });
+  state.profiles[0].entries.push({
+    categoryId: 'empty-fixture',
+    durationMinutes: 5,
+  });
+  state = await call('save_state', { state });
+  await assert.rejects(
+    call('start_profile', { profileId: 'profile-smoke', testMode: true }),
+    /no websites/,
+  );
+  assert.equal(
+    (await call('load_state')).sessions.length,
+    0,
+    'A profile start must be atomic',
+  );
+  state.categories = state.categories.filter((c) => c.id !== 'empty-fixture');
+  state.profiles = [];
+  state = await call('save_state', { state });
   const fixtureExe = join(root, 'guard-fixture.exe');
   execFileSync(
     'rustc',
@@ -208,12 +310,38 @@ try {
   ];
   state.settings.testMode = true;
   state = await call('save_state', { state });
-  await call('start_session', {
-    siteIds: [],
-    appIds: ['guard-fixture'],
-    durationMinutes: 25,
-    testMode: true,
-  });
+  await page.reload();
+  await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Entertainment/ })
+    .click();
+  await page
+    .getByRole('button', { name: 'Select Guard fixture', exact: true })
+    .click();
+  await page.keyboard.press('Control+c');
+  await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page.keyboard.press('Control+v');
+  await page
+    .getByRole('button', { name: 'Select Guard fixture', exact: true })
+    .waitFor();
+  assert.equal(
+    (await call('load_state')).apps.length,
+    2,
+    'The native app must allow copying an application into another category',
+  );
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(
+    () => document.querySelectorAll('.application-element').length === 0,
+  );
+  state = await call('load_state');
+  assert.equal(
+    state.apps.length,
+    1,
+    'Undo must remove only the copied application',
+  );
   const launchFixture = () => {
     const child = spawn(fixtureExe, [], { windowsHide: true, stdio: 'ignore' });
     fixtures.push(child);
@@ -229,10 +357,49 @@ try {
       'The selected application must be closed by the desktop guard',
     );
   };
+  await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Entertainment/ })
+    .click();
+  await page.getByRole('button', { name: 'Timer for Guard fixture', exact: true }).click();
+  await page.getByRole('button', { name: 'Start timer', exact: true }).click();
+  await page.getByRole('button', { name: 'End Guard fixture timer', exact: true }).waitFor();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('dialog').count(), 0,
+    'A timer must start without a warning when its application is closed');
+  state = await call('finish_unlock', { phrase: '' });
+  await mkdir(join(root, 'not-running'));
+  await copyFile(fixtureExe, join(root, 'not-running', 'guard-fixture.exe'));
+  state.apps.push({
+    id: 'closed-fixture',
+    name: 'Closed fixture',
+    path: join(root, 'not-running', 'guard-fixture.exe'),
+    categoryId: 'entertainment',
+    enabled: true,
+  });
+  state = await call('save_state', { state });
+  await page.reload();
+  await page.locator('.category-nav').getByRole('button', { name: /Entertainment/ }).click();
+  const runningFixture = launchFixture();
+  assert.deepEqual(await call('running_applications', {
+    appIds: ['guard-fixture', 'closed-fixture'],
+  }), ['guard-fixture']);
+  assert.equal(runningFixture.exitCode, null, 'Inspecting applications must not close them');
+  await page.getByRole('button', { name: 'Lights Out', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Start Lights Out', exact: true }).waitFor();
+  assert.equal(await page.locator('.apps-confirm-list > span').count(), 1);
+  assert.match(await page.locator('.apps-confirm-list').innerText(), /Guard fixture/);
+  assert.doesNotMatch(await page.locator('.apps-confirm-list').innerText(), /Closed fixture/);
+  await page.getByRole('button', { name: 'Start Lights Out', exact: true }).click();
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  await expectClosed(runningFixture);
+  console.log('Application confirmation passed: closed applications start directly, the warning lists only running applications, and confirming closes the listed process.');
   await expectClosed(launchFixture());
   await call('hide_to_tray');
   await expectClosed(launchFixture());
   state = await call('finish_unlock', { phrase: '' });
+  state.apps = state.apps.filter((app) => app.id !== 'closed-fixture');
+  state = await call('save_state', { state });
   const allowed = launchFixture();
   await new Promise((done) => setTimeout(done, 600));
   assert.equal(
@@ -358,9 +525,173 @@ try {
     progress.readyAt,
     'Other unlock progress must remain intact',
   );
+  const protectedBackup = await call('create_backup');
+  const invalidImport = structuredClone(state);
+  invalidImport.categories
+    .find((c) => c.id === 'entertainment')
+    .policy.blockedKeywords.push('illegal-change');
+  await assert.rejects(
+    call('apply_import', {
+      contents: JSON.stringify({
+        format: 'lockin-config',
+        state: invalidImport,
+      }),
+    }),
+    /filtering.*protection/,
+  );
+  state = await call('restore_backup', { id: protectedBackup.id });
+  assert.equal(state.sessions[0].id, youtube.id);
+  assert.equal(state.sessions[0].unlock.readyAt, progress.readyAt);
+  assert.ok((await call('list_backups')).length >= 2);
+
+  // Independently install a data/model plugin, then start a category containing only that plugin.
+  await ensurePluginModel();
+  const pluginPackage = resolve(
+    'tests/.cache/nsfw-guard/nsfw-guard.lockin-plugin.json',
+  );
+  let packages = await call('install_plugin', {
+    id: null,
+    path: pluginPackage,
+  });
+  assert.ok(packages.some((p) => p.id === 'nsfw-guard'));
+  await page
+    .getByRole('button', { name: 'Plugins', exact: true })
+    .first()
+    .click();
+  await page
+    .getByRole('button', { name: 'Configure NSFW Image Guard' })
+    .click();
+  const previewImage = join(root, 'preview.svg');
+  await writeFile(
+    previewImage,
+    '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="64"><rect width="96" height="64" fill="#3d8ac4"/><circle cx="24" cy="32" r="16" fill="#f8d85c"/></svg>',
+  );
+  await page
+    .getByLabel('Plugin preview image', { exact: true })
+    .setInputFiles(previewImage);
+  await page
+    .getByText('Would remain visible', { exact: true })
+    .waitFor({ timeout: 30000 });
+  assert.equal(
+    await page.locator('.score-row').count(),
+    5,
+    'Native preview must show actual five-class local inference',
+  );
+  state = await call('load_state');
+
+  const binding = {
+    pluginId: 'nsfw-guard',
+    runtime: 'nsfw-image-v1',
+    enabled: true,
+    style: 'strong',
+    strength: 24,
+    threshold: 0.6,
+    includeSuggestive: true,
+  };
+  state.categories.push({
+    id: 'plugin-only',
+    name: 'Plugin fixture',
+    color: '#d8edab',
+    icon: 'shield',
+    plugins: [binding],
+    policy: {
+      ...structuredClone(state.categories[0].policy),
+      strictNetworkGuard: false,
+      protection: {
+        phraseEnabled: false,
+        phrase: '',
+        steps: 0,
+        waitMinutes: 0,
+      },
+    },
+  });
+  state = await call('save_state', { state });
+  const exactEnd = Date.now() + 23_456;
+  await assert.rejects(
+    call('start_session', {
+      siteIds: [],
+      categoryIds: ['plugin-only'],
+      durationMinutes: 1,
+      testMode: false,
+      endsAt: Date.now() - 1,
+    }),
+    /end time/,
+  );
+  state = await call('start_session', {
+    siteIds: [],
+    appIds: [],
+    categoryIds: ['plugin-only'],
+    durationMinutes: 1,
+    endsAt: exactEnd,
+    testMode: false,
+  });
+  const pluginTimer = state.sessions.find((s) =>
+    s.categoryIds.includes('plugin-only'),
+  );
+  assert.ok(pluginTimer);
+  assert.equal(pluginTimer.endsAt, exactEnd);
+  assert.deepEqual(pluginTimer.domains, []);
+  await assert.rejects(
+    call('remove_plugin', { id: 'nsfw-guard' }),
+    /category locks/,
+  );
+  const badPluginSettings = structuredClone(state);
+  badPluginSettings.categories.find(
+    (c) => c.id === 'plugin-only',
+  ).plugins[0].enabled = false;
+  await assert.rejects(
+    call('save_state', { state: badPluginSettings }),
+    /filtering.*protection/,
+  );
+  const badGlobalSettings = structuredClone(state);
+  badGlobalSettings.settings.pluginSettings['nsfw-guard'].threshold = 0.1;
+  await assert.rejects(
+    call('save_state', { state: badGlobalSettings }),
+    /Global plugin settings/,
+  );
+  await assert.rejects(
+    call('apply_import', {
+      contents: JSON.stringify({ state: badGlobalSettings }),
+    }),
+    /Global plugin settings/,
+  );
+  await call('begin_unlock', { sessionId: pluginTimer.id });
+  state = await call('finish_unlock', {
+    sessionId: pluginTimer.id,
+    phrase: '',
+  });
+  packages = await call('remove_plugin', { id: 'nsfw-guard' });
+  assert.ok(!packages.some((p) => p.id === 'nsfw-guard'));
+  const cachedWeights = join(
+    root,
+    'LockIN',
+    'plugins',
+    'nsfw-guard',
+    '1.0.0',
+    'group1-shard1of1',
+  );
+  await writeFile(cachedWeights, 'Damaged fixture data');
+  packages = await call('install_plugin', { id: null, path: pluginPackage });
+  assert.ok(packages.some((p) => p.id === 'nsfw-guard'));
+  assert.deepEqual(
+    await readFile(cachedWeights),
+    await readFile(resolve('tests/.cache/nsfw-guard/group1-shard1of1')),
+    'Reinstall must repair a damaged cached model',
+  );
+  const previews = `artifacts/previews-${version}`;
+  await mkdir(previews, { recursive: true });
+  await page
+    .getByRole('button', { name: 'Plugins', exact: true })
+    .first()
+    .click();
+  await page.waitForTimeout(250);
+  await page.screenshot({
+    path: `${previews}/plugins-desktop.png`,
+    fullPage: true,
+  });
   assert.deepEqual(errors, []);
   console.log(
-    'Desktop passed: native quick add, inherited category locks, concurrent edit protection, managed extension bundle, drag-and-drop, Rust unlock protection, app termination/restoration, independent concurrent timers, per-category policy isolation, and the live tray countdown.',
+    'Desktop passed: native quick add, inherited category locks, concurrent edit protection, managed extension bundle, drag-and-drop, Rust unlock protection, app termination/restoration, independent concurrent timers, per-category policy isolation, the live tray countdown, independent plugin installation/repair, and protected plugin-only timers.',
   );
 } finally {
   for (const fixture of fixtures)

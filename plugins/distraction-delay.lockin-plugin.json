@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "distraction-delay",
+  "version": "1.0.0",
+  "name": "Distraction Delay",
+  "description": "Add a short pause before entering a selected website.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

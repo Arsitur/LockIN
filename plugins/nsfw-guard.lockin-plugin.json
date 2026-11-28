@@ -1,0 +1,32 @@
+{
+  "apiVersion": 1,
+  "id": "nsfw-guard",
+  "version": "1.0.0",
+  "name": "NSFW Image Guard",
+  "description": "Local image detection with category-controlled blur.",
+  "runtime": "nsfw-image-v1",
+  "author": "LockIN \u00b7 NSFWJS model by Infinite Red",
+  "homepage": "https://github.com/infinitered/nsfwjs",
+  "license": "MIT",
+  "assets": [
+    {
+      "name": "model.json",
+      "url": "https://raw.githubusercontent.com/infinitered/nsfwjs/d55a54c51f14380670064cc129b2ea51029c5e46/models/mobilenet_v2/model.json",
+      "sha256": "11846416217e68bf1eb7b0e651bcfd305973566453c63275bbd16766ab089979",
+      "bytes": 128945
+    },
+    {
+      "name": "group1-shard1of1",
+      "url": "https://raw.githubusercontent.com/infinitered/nsfwjs/d55a54c51f14380670064cc129b2ea51029c5e46/models/mobilenet_v2/group1-shard1of1",
+      "sha256": "8e7dddbb16acacc1bf1601b1b8a761e730ff934b7f2d7771312b2f000e5f5f13",
+      "bytes": 2619461
+    },
+    {
+      "name": "LICENSE.txt",
+      "url": "https://raw.githubusercontent.com/infinitered/nsfwjs/d55a54c51f14380670064cc129b2ea51029c5e46/LICENSE",
+      "sha256": "2f7fe40b4f0d97020f0a0dc2214d637471f6204e565eb83e9fd414f0e5287d94",
+      "bytes": 1075
+    }
+  ],
+  "selectors": []
+}

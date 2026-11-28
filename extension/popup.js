@@ -1,9 +1,16 @@
+const chrome = globalThis.browser || globalThis.chrome;
 import { activeSessions } from './rules.js';
 import { appearance } from './appearance.js';
-import { scheduleActive } from './rules.js';
+import { normalizeSiteAddress, siteAddressCovers } from './site-address.js';
+import {
+  scheduleActive,
+  scheduleOccurrenceEnd,
+  scheduleCategoryIds,
+} from './schedules.js';
 let currentDomain = '',
   currentName = '',
   categoriesKey = '';
+const pendingCategories = new Set();
 const tabReady = chrome.tabs
   .query({ active: true, lastFocusedWindow: true })
   .then((tabs) => {
@@ -11,7 +18,7 @@ const tabReady = chrome.tabs
     try {
       const url = new URL(tab?.url || '');
       if (!['http:', 'https:'].includes(url.protocol)) return;
-      currentDomain = url.hostname.toLowerCase().replace(/^www\./, '');
+      currentDomain = normalizeSiteAddress(url.href);
       currentName = (tab.title || currentDomain).slice(0, 60);
       document.getElementById('current-domain').textContent = currentDomain;
     } catch {}
@@ -46,28 +53,81 @@ function render(data) {
     list.appendChild(tag);
   }
   const sessions = activeSessions(data.snapshot);
-  const session = sessions.sort((a, b) => a.endsAt - b.endsAt)[0];
+  const deadlines = [
+    ...sessions,
+    ...(data.snapshot?.schedules || [])
+      .filter((s) => scheduleActive(s))
+      .map((s) => ({
+        endsAt: scheduleOccurrenceEnd(s),
+        testMode: data.snapshot.settings.testMode,
+      })),
+  ];
+  const session = deadlines.sort((a, b) => a.endsAt - b.endsAt)[0];
   const seconds = session
     ? Math.max(0, Math.ceil((session.endsAt - Date.now()) / 1000))
     : 0;
   document.getElementById('timer').textContent = session
-    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} remaining${sessions.length > 1 ? ` · ${sessions.length} timers` : ''}${session.testMode ? ' · test mode' : ''}`
+    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} remaining${deadlines.length > 1 ? ` · ${deadlines.length} locks` : ''}${session.testMode ? ' · test mode' : ''}`
     : '';
   const error = document.getElementById('error');
   error.hidden = !data.error && !data.ruleWarnings;
   error.textContent = data.error || data.ruleWarnings || '';
+  const reports = (data.pluginReports || []).filter(
+    (r) => r.active && Date.now() - r.updatedAt < 90000,
+  );
+  const pluginStatus = document.getElementById('plugin-status');
+  pluginStatus.hidden = !reports.length;
+  pluginStatus.textContent = reports.length
+    ? `Image Guard · ${reports.reduce((a, r) => a + (r.scanned || 0), 0)} checked · ${reports.reduce((a, r) => a + (r.covered || 0), 0)} covered${reports.some((r) => r.unreadable) ? ' · some images could not be analyzed' : ''}`
+    : '';
+  if (reports.length && !reports.some((r) => r.imageActive))
+    pluginStatus.textContent =
+      'Page plugins active · ' +
+      [...new Set(reports.flatMap((r) => r.categories || []))].join(', ');
+  const pluginError = reports.find((r) => r.unreadable && r.error)?.error;
+  if (pluginError)
+    pluginStatus.textContent += ' · ' + String(pluginError).slice(0, 140);
   const categories = data.snapshot?.categories || [];
-  const key = JSON.stringify([currentDomain, categories]);
+  const sites = data.snapshot?.sites || [];
+  const memberships = sites.filter(
+    (s) => currentDomain && siteAddressCovers(currentDomain, s.domain),
+  );
+  document.getElementById('quick-membership').textContent = memberships.length
+    ? 'Already in ' +
+      [
+        ...new Set(
+          memberships.map(
+            (s) =>
+              categories.find((c) => c.id === s.categoryId)?.name ||
+              'Unknown category',
+          ),
+        ),
+      ].join(', ') +
+      (memberships.some((s) => s.domain !== currentDomain)
+        ? ' · covered by a broader address'
+        : '')
+    : '';
+  const key = JSON.stringify([currentDomain, categories, sites, connected]);
   if (key !== categoriesKey) {
     categoriesKey = key;
     const container = document.getElementById('quick-categories');
     container.replaceChildren();
     for (const category of categories) {
       const button = document.createElement('button');
-      button.textContent = category.name;
-      button.disabled = !currentDomain || !connected;
+      const exists = sites.some(
+        (s) => s.categoryId === category.id && s.domain === currentDomain,
+      );
+      button.textContent = category.name + (exists ? ' · Already added' : '');
+      button.dataset.exists = String(exists);
+      button.dataset.category = category.id;
+      button.disabled =
+        exists ||
+        pendingCategories.has(category.id) ||
+        !currentDomain ||
+        !connected;
       button.addEventListener('click', async () => {
         button.disabled = true;
+        pendingCategories.add(category.id);
         const resultNode = document.getElementById('quick-result');
         resultNode.textContent = 'Adding to your space…';
         try {
@@ -83,14 +143,19 @@ function render(data) {
         } catch (error) {
           resultNode.textContent = String(error);
         } finally {
-          button.disabled = false;
+          pendingCategories.delete(category.id);
+          await update();
         }
       });
       container.appendChild(button);
     }
   }
   for (const button of document.getElementById('quick-categories').children)
-    button.disabled = !currentDomain || !connected;
+    button.disabled =
+      button.dataset.exists === 'true' ||
+      pendingCategories.has(button.dataset.category) ||
+      !currentDomain ||
+      !connected;
   document.getElementById('companion-version').textContent =
     `Companion ${chrome.runtime.getManifest().version} · Bridge ${data.desktopExtensionVersion || 'not connected'}`;
   document.getElementById('update-status').textContent = data.updateError || '';
@@ -104,7 +169,7 @@ function render(data) {
         data.snapshot?.schedules?.some(
           (s) =>
             scheduleActive(s) &&
-            s.categoryIds.some(
+            scheduleCategoryIds(data.snapshot, s).some(
               (id) =>
                 (
                   data.snapshot.categories.find((c) => c.id === id)?.policy ||
@@ -125,23 +190,57 @@ const update = async () =>
       'ruleWarnings',
       'updateError',
       'desktopExtensionVersion',
+      'pluginReports',
     ]),
   );
 chrome.storage.onChanged.addListener(update);
 tabReady.then(update);
 setInterval(update, 1000);
 document.getElementById('reconnect').addEventListener('click', async () => {
-  await chrome.runtime.sendMessage({ type: 'reconnect' });
-  await update();
+  try {
+    await chrome.runtime.sendMessage({ type: 'reconnect' });
+    await update();
+  } catch {
+    chrome.runtime.reload();
+  }
 });
 document
   .getElementById('update-companion')
   .addEventListener('click', async () => {
     document.getElementById('update-status').textContent =
       'Preparing the latest companion…';
-    const result = await chrome.runtime.sendMessage({
-      type: 'update_extension',
-    });
-    if (!result.ok)
-      document.getElementById('update-status').textContent = result.error;
+    try {
+      const result = await chrome.runtime.sendMessage({
+        type: 'update_extension',
+      });
+      if (!result.ok)
+        document.getElementById('update-status').textContent = result.error;
+    } catch {
+      document.getElementById('update-status').textContent =
+        'The companion is restarting.';
+      chrome.runtime.reload();
+    }
   });
+
+async function updateShortcut() {
+  try {
+    const command = (await chrome.commands.getAll()).find(
+      (c) => c.name === '_execute_action',
+    );
+    document.getElementById('shortcut-value').textContent =
+      command?.shortcut || 'Not assigned';
+  } catch {
+    document.getElementById('shortcut-value').textContent = 'Unavailable';
+  }
+}
+document.getElementById('edit-shortcut').addEventListener('click', () => {
+  if (chrome.commands.openShortcutSettings)
+    return chrome.commands.openShortcutSettings();
+  return chrome.tabs.create({
+    url: navigator.userAgent.includes('Edg/')
+      ? 'edge://extensions/shortcuts'
+      : 'chrome://extensions/shortcuts',
+  });
+});
+updateShortcut();
+window.addEventListener('focus', updateShortcut);

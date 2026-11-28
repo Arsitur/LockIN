@@ -15,15 +15,15 @@ test('an old bridge cannot report a category-timer connection as healthy', () =>
   ).toContain('old desktop bridge');
   expect(
     bridgeCompatibilityError({
-      protocolVersion: 2,
-      extensionVersion: '1.3.0',
+      protocolVersion: 5,
+      extensionVersion: '1.7.0',
       state: { sessions: [] },
     }),
   ).toBe('');
   expect(
     bridgeCompatibilityError({
-      protocolVersion: 2,
-      extensionVersion: '1.3.1',
+      protocolVersion: 5,
+      extensionVersion: '1.7.0',
       state: { session: null },
     }),
   ).not.toBe('');

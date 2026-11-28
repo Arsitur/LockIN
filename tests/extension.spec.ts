@@ -26,8 +26,8 @@ test('Chrome enforces concurrent timers and releases each domain at its own dead
       id: 'network-test',
       siteIds: [],
       domains: ['lockin.test'],
-      startedAt: Date.now(),
-      endsAt: Date.now() + 8000,
+      startedAt: 0,
+      endsAt: 8000,
       testMode: true,
       protection: state.settings.protection,
     },
@@ -35,19 +35,27 @@ test('Chrome enforces concurrent timers and releases each domain at its own dead
       id: 'second-network-test',
       siteIds: [],
       domains: ['other.test'],
-      startedAt: Date.now(),
-      endsAt: Date.now() + 16000,
+      startedAt: 0,
+      endsAt: 16000,
       testMode: true,
       protection: state.settings.protection,
     },
   ];
-  const backgroundPath = join(extensionPath, 'background.js');
+  const backgroundPath = join(extensionPath, 'chrome-background.js');
   const original = await readFile(backgroundPath, 'utf8');
   await writeFile(
     backgroundPath,
     original.replace(
-      'async function initialize() {',
-      `async function initialize() {\n await chrome.storage.local.set({ snapshot: ${JSON.stringify(state)} });`,
+      'async function restoreConnection() {',
+      `async function restoreConnection() {
+        const seed = ${JSON.stringify(state)};
+        const now = Date.now();
+        for (const session of seed.sessions) {
+          session.startedAt += now;
+          session.endsAt += now;
+        }
+        await chrome.storage.local.set({ snapshot: seed });
+      `,
     ),
   );
   const context = await chromium.launchPersistentContext(

@@ -1,0 +1,78 @@
+name: Verify and publish Windows release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag matching package.json, for example v1.4.0'
+        required: true
+        type: string
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate release version
+        env:
+          REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:REQUESTED_TAG -ne "v$version") { throw 'Tag and application version must match.' }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - run: npm ci
+      - run: npm run check
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - run: npx playwright install chromium
+      - name: Build isolated verification application
+        run: npm run tauri build -- --debug --no-bundle --config tests/tauri-smoke.conf.json
+      - name: Browser and native bridge regressions
+        run: |
+          $env:LOCKIN_TEST_NATIVE_EXE = (Resolve-Path 'src-tauri/target/debug/lockin.exe').Path
+          npm test -- --workers=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/smoke-desktop.mjs src-tauri/target/debug/lockin.exe
+      - name: Firefox native and local-model integration
+        run: |
+          if (-not (Test-Path 'C:/Program Files/Mozilla Firefox/firefox.exe')) {
+            choco install firefox --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          node scripts/smoke-firefox.mjs src-tauri/target/debug/lockin.exe
+      - run: npm run tauri build
+      - run: node scripts/smoke-native.mjs
+      - name: Package release assets
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          New-Item -ItemType Directory -Path release-output -Force | Out-Null
+          Copy-Item -LiteralPath "src-tauri/target/release/bundle/nsis/LockIN_${version}_x64-setup.exe" -Destination release-output
+          Copy-Item -LiteralPath "src-tauri/target/release/lockin.exe" -Destination "release-output/LockIN-${version}.exe"
+          node scripts/plugin-fixtures.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/package-extensions.py release-output
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem release-output -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { '{0}  {1}' -f $_.Hash.ToLowerInvariant(), [IO.Path]::GetFileName($_.Path) } | Set-Content -LiteralPath release-output/SHA256SUMS.txt
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          RELEASE_TARGET: ${{ github.sha }}
+        run: |
+          gh release view $env:RELEASE_TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:RELEASE_TAG release-output/* --clobber
+          } else {
+            gh release create $env:RELEASE_TAG release-output/* --target $env:RELEASE_TARGET --title "LockIN $env:RELEASE_TAG" --generate-notes
+          }

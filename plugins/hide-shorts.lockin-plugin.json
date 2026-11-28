@@ -1,0 +1,19 @@
+{
+  "apiVersion": 1,
+  "id": "hide-shorts",
+  "version": "1.0.0",
+  "name": "Hide YouTube Shorts",
+  "description": "Remove Shorts shelves and links during category focus.",
+  "runtime": "page-rules-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "assets": [],
+  "selectors": [
+    "ytd-reel-shelf-renderer",
+    "ytd-rich-shelf-renderer[is-shorts]",
+    "a[href^=\"/shorts/\"]"
+  ],
+  "hosts": [
+    "youtube.com"
+  ]
+}

@@ -14,13 +14,16 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { defaultState, hydrateState } from '../src/lib/model';
+const { version } = JSON.parse(
+  await readFile(new URL('../package.json', import.meta.url), 'utf8'),
+);
 
-test('real Chrome rejects a 1.2 native bridge and applies category timers after reconnecting to the current executable', async () => {
+test('real Chrome reconnects automatically when the bridge becomes available and after browser restarts', async () => {
   test.skip(
     process.platform !== 'win32' || !process.env.LOCKIN_TEST_NATIVE_EXE,
     'Set LOCKIN_TEST_NATIVE_EXE to the verification build on Windows.',
   );
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   const root = await mkdtemp(join(tmpdir(), 'lockin-bridge-integration-'));
   const name = `com.lockin.verification.${randomUUID().replaceAll('-', '')}`;
   const manifestPath = join(root, 'host.json');
@@ -47,13 +50,17 @@ for parts in [['Software','Google','Chrome','NativeMessagingHosts',name],['Softw
   const port = (server.address() as { port: number }).port;
   try {
     await copyFile(resolve(process.env.LOCKIN_TEST_NATIVE_EXE!), latest);
-    await copyFile(resolve('artifacts/LockIN-1.2.0.exe'), old);
+    execFileSync(
+      'rustc',
+      [resolve('scripts/legacy-bridge-fixture.rs'), '-o', old],
+      { windowsHide: true },
+    );
     await cp(resolve('extension'), ext, { recursive: true });
-    const background = join(ext, 'background.js');
+    const background = join(ext, 'chrome-background.js');
     await writeFile(
       background,
       (await readFile(background, 'utf8')).replaceAll(
-        "'com.lockin.bridge'",
+        '"com.lockin.bridge"',
         JSON.stringify(name),
       ),
     );
@@ -74,19 +81,22 @@ for parts in [['Software','Google','Chrome','NativeMessagingHosts',name],['Softw
     ];
     await mkdir(join(root, 'LockIN'));
     await writeFile(join(root, 'LockIN', 'state.json'), JSON.stringify(state));
-    context = await chromium.launchPersistentContext(join(root, 'profile'), {
+    const browserOptions = {
       channel: 'chromium',
       headless: true,
       ignoreDefaultArgs: ['--disable-extensions'],
       env: { ...process.env, LOCALAPPDATA: root },
       args: [
-        `--disable-extensions-except=${ext}`,
         `--load-extension=${ext}`,
         '--no-proxy-server',
-        '--host-resolver-rules=MAP lockin-native.test 127.0.0.1',
+        '--host-resolver-rules=MAP *.test 127.0.0.1',
       ],
-    });
-    const worker =
+    };
+    context = await chromium.launchPersistentContext(
+      join(root, 'profile'),
+      browserOptions,
+    );
+    let worker =
       context.serviceWorkers()[0] ||
       (await context.waitForEvent('serviceworker'));
     const id = new URL(worker.url()).host;
@@ -124,7 +134,7 @@ for parts in [['Software','Google','Chrome','NativeMessagingHosts',name],['Softw
     expect(updateAttempt.ok).toBe(false);
     expect(
       JSON.parse(await readFile(join(ext, 'manifest.json'), 'utf8')).version,
-    ).toBe('1.3.1');
+    ).toBe(version);
     const initiallyAllowed = await context.newPage();
     await initiallyAllowed.goto(`http://lockin-native.test:${port}/`);
     await expect(initiallyAllowed).toHaveTitle('Request reached server');
@@ -134,7 +144,7 @@ for parts in [['Software','Google','Chrome','NativeMessagingHosts',name],['Softw
     await expect
       .poll(async () => (await status()).connected, { timeout: 20000 })
       .toBe(true);
-    expect((await status()).desktopExtensionVersion).toBe('1.3.1');
+    expect((await status()).desktopExtensionVersion).toBe(version);
     expect((await status()).blockedDomains).toContain('lockin-native.test');
     const page = await context.newPage();
     await expect(
@@ -153,11 +163,129 @@ for parts in [['Software','Google','Chrome','NativeMessagingHosts',name],['Softw
           return '';
         }
       })
-      .toBe('1.3.1');
+      .toBe(version);
     const receipt = JSON.parse(
       await readFile(join(root, 'LockIN', 'bridge-verified.json'), 'utf8'),
     );
-    expect(receipt.extensionVersion).toBe('1.3.1');
+    expect(receipt.extensionVersion).toBe(version);
+    // Verify cold starts without opening the popup or waking the worker through DevTools.
+    for (let restart = 0; restart < 2; restart++) {
+      if (restart === 1)
+        await worker.evaluate(async () =>
+          (globalThis as any).chrome.storage.local.set({
+            resumeConnectionAt: Date.now() + 86400000,
+          }),
+        );
+      await context.close();
+      const restartedAt = Date.now();
+      context = await chromium.launchPersistentContext(
+        join(root, 'profile'),
+        browserOptions,
+      );
+      await expect
+        .poll(
+          async () => {
+            const receipt = JSON.parse(
+              await readFile(join(root, 'LockIN', 'bridge-verified.json'), 'utf8'),
+            );
+            return receipt.lastSeen > restartedAt;
+          },
+          { timeout: 25000 },
+        )
+        .toBe(true);
+      worker =
+        context.serviceWorkers()[0] ||
+        (await context.waitForEvent('serviceworker'));
+      expect((await status()).connected).toBe(true);
+      const blocked = await context.newPage();
+      await expect(
+        blocked.goto(`http://lockin-native.test:${port}/`),
+      ).rejects.toThrow(/ERR_BLOCKED_BY_CLIENT/);
+    }
+    // Native and companion coverage must also agree for both new schedule types.
+    state.sites.push(
+      {
+        id: 'one-time-site',
+        name: 'Planned',
+        domain: 'planned-native.test',
+        categoryId: 'social',
+        enabled: false,
+      },
+      {
+        id: 'available-site',
+        name: 'Available',
+        domain: 'available-native.test',
+        categoryId: 'social',
+        enabled: false,
+      },
+    );
+    state.schedules = [
+      {
+        id: 'once',
+        name: 'Planned native',
+        mode: 'once',
+        categoryIds: [],
+        siteIds: ['one-time-site'],
+        days: [],
+        start: '',
+        end: '',
+        startsAt: Date.now() - 1000,
+        endsAt: Date.now() + 120000,
+        enabled: true,
+      },
+      {
+        id: 'availability',
+        name: 'Availability native',
+        mode: 'allow',
+        categoryIds: [],
+        siteIds: ['available-site'],
+        days: [(new Date().getDay() + 1) % 7],
+        start: '09:00',
+        end: '12:00',
+        enabled: true,
+      },
+    ];
+    await writeFile(join(root, 'LockIN', 'state.json'), JSON.stringify(state));
+    await expect
+      .poll(async () => (await status()).blockedDomains || [], {
+        timeout: 15000,
+      })
+      .toContain('planned-native.test');
+    expect((await status()).blockedDomains).toContain('available-native.test');
+    for (const domain of ['planned-native.test', 'available-native.test']) {
+      const request = await context.newPage();
+      await expect(request.goto(`http://${domain}:${port}/`)).rejects.toThrow(
+        /ERR_BLOCKED_BY_CLIENT/,
+      );
+    }
+    const unselected = await context.newPage();
+    await unselected.goto(`http://other-native.test:${port}/`);
+    await expect(unselected).toHaveTitle('Request reached server');
+    const reconnectedPopup = await context.newPage();
+    await reconnectedPopup.goto(new URL('popup.html', worker.url()).href);
+    const probeRequest = await reconnectedPopup.evaluate(async () =>
+      (globalThis as any).chrome.runtime.sendMessage({
+        type: 'test_protection',
+      }),
+    );
+    expect(probeRequest.ok).toBe(true);
+    await expect
+      .poll(
+        async () => {
+          try {
+            return JSON.parse(
+              await readFile(
+                join(root, 'LockIN', 'protection-test.json'),
+                'utf8',
+              ),
+            ).passed;
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 22000 },
+      )
+      .toBe(true);
   } finally {
     await context?.close();
     execFileSync('python', ['-c', registryScript, name], { windowsHide: true });

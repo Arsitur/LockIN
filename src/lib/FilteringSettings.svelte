@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from './Icon.svelte';
+  import RulePlayground from './RulePlayground.svelte';
   import { categoryPolicy, categoryPolicyLocked, type AppState } from './model';
   import type { NetworkGuardStatus } from './storage';
   export let state: AppState;
@@ -13,7 +14,8 @@
     record?: boolean,
   ) => Promise<boolean>;
   export let setup: () => void;
-  let categoryId = state.categories[0]?.id || '';
+  export let categoryId = state.categories[0]?.id || '';
+  export let showCategoryPicker = true;
   $: policy = categoryPolicy(state, categoryId);
   $: locked = categoryPolicyLocked(state, categoryId, now);
   $: if (!state.categories.some((c) => c.id === categoryId))
@@ -47,26 +49,29 @@
 </script>
 
 <div class="settings-panels">
-  <div class="category-policy-picker">
-    <label class="field-label" for="filter-category">Category</label><select
-      id="filter-category"
-      class="select-input"
-      bind:value={categoryId}
-      >{#each state.categories as c}<option value={c.id}>{c.name}</option
-        >{/each}</select
-    ><span class="field-hint"
-      >{locked
-        ? 'Active · settings stay protected until this category unlocks.'
-        : 'Configured here · activates only during this category’s timers or schedules.'}</span
-    >
-  </div>
+  {#if showCategoryPicker}
+    <div class="category-policy-picker">
+      <label class="field-label" for="filter-category">Category</label><select
+        id="filter-category"
+        class="select-input"
+        bind:value={categoryId}
+        >{#each state.categories as c}<option value={c.id}>{c.name}</option
+          >{/each}</select
+      ><span class="field-hint"
+        >{locked
+          ? 'Active · settings stay protected until this category unlocks.'
+          : 'Configured here · activates only during this category’s timers or schedules.'}</span
+      >
+    </div>
+  {/if}
   <section class="settings-card">
     <div class="settings-card-heading">
       <span class="setting-icon"><Icon name="search" size={21} /></span>
       <div>
         <h3>A boundary for your searches</h3>
         <p>
-          Block words anywhere in a website address, including Google searches.
+          Filter website addresses or search queries using this category’s
+          rules.
         </p>
       </div>
       <button
@@ -121,10 +126,88 @@
     <p class="field-hint">
       The filter runs only while this category or one of its individual targets
       has an active timer, or its schedule is active. It stops when the last of
-      those locks ends. Matching is case insensitive and includes encoded URLs
-      and parts of words. For example, “sex” also matches “essex”. Filtering
+      those locks ends. Matching is case insensitive and includes encoded URLs.
+      Matching page and embedded frame addresses are blocked. Website assets,
+      including thumbnails and video files, can load without false matches in
+      their IDs or signatures. Use Image Guard to filter image content.
+      Choose whole words below to avoid matches inside longer words. Filtering
       needs your connected Chrome companion.
     </p>
+  </section>
+  <section class="settings-card">
+    <div class="settings-card-heading">
+      <span class="setting-icon"><Icon name="layers" size={21} /></span>
+      <div>
+        <h3>Matching rules for this category</h3>
+        <p>
+          {policy.ruleOptions
+            ? 'This category uses its own matching options.'
+            : 'Following Settings → Rules & matching.'}
+        </p>
+      </div>
+    </div>
+    <div class="setting-inline">
+      <div>
+        <strong>Use category overrides</strong>
+        <p>Choose different word matching or search scope for this category.</p>
+      </div>
+      <button
+        class="toggle"
+        class:on={!!policy.ruleOptions}
+        role="switch"
+        aria-label="Use category matching overrides"
+        aria-checked={!!policy.ruleOptions}
+        disabled={locked}
+        on:click={() =>
+          change(
+            (s) =>
+              (s.categories.find(
+                (c) => c.id === categoryId,
+              )!.policy!.ruleOptions = policy.ruleOptions
+                ? null
+                : structuredClone(state.settings.ruleDefaults)),
+            'Category matching updated',
+          )}><span></span></button
+      >
+    </div>
+    <div class="setting-inline">
+      <strong>Keyword matching</strong><select
+        class="select-input"
+        aria-label="Category keyword matching"
+        value={(policy.ruleOptions || state.settings.ruleDefaults).keywordMatch}
+        disabled={locked || !policy.ruleOptions}
+        on:change={(e) =>
+          change(
+            (s) =>
+              (s.categories.find(
+                (c) => c.id === categoryId,
+              )!.policy!.ruleOptions!.keywordMatch = e.currentTarget.value as
+                'word' | 'substring'),
+          )}
+        ><option value="substring">Anywhere within text</option><option
+          value="word">Whole words</option
+        ></select
+      >
+    </div>
+    <div class="setting-inline">
+      <strong>Where to filter</strong><select
+        class="select-input"
+        aria-label="Category keyword scope"
+        value={(policy.ruleOptions || state.settings.ruleDefaults).keywordScope}
+        disabled={locked || !policy.ruleOptions}
+        on:change={(e) =>
+          change(
+            (s) =>
+              (s.categories.find(
+                (c) => c.id === categoryId,
+              )!.policy!.ruleOptions!.keywordScope = e.currentTarget.value as
+                'url' | 'search'),
+          )}
+        ><option value="url">Entire website address</option><option
+          value="search">Search queries only</option
+        ></select
+      >
+    </div>
   </section>
   <section class="settings-card">
     <div class="settings-card-heading">
@@ -209,3 +292,5 @@
     </p>
   </section>
 </div>
+
+<RulePlayground {state} {categoryId}/>

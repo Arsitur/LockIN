@@ -10,11 +10,11 @@ export function compareVersions(a, b) {
 }
 export function bridgeCompatibilityError(message) {
   if (
-    message.protocolVersion !== 2 ||
+    message.protocolVersion !== 5 ||
     !Array.isArray(message.state?.sessions) ||
-    (compareVersions(message.extensionVersion, '1.3.0') ?? -1) < 0
+    (compareVersions(message.extensionVersion, '1.7.0') ?? -1) < 0
   )
-    return `Chrome is using an old desktop bridge (${message.extensionVersion || 'unknown'}). Open the latest LockIN app; the companion will reconnect to it. Category timers are not being applied by this bridge.`;
+    return `Chrome is using an old desktop bridge (${message.extensionVersion || 'unknown'}). Open the latest LockIN app; the companion will reconnect to it. Timers and schedules cannot be verified through this bridge.`;
   return '';
 }
 export function updateCompatibilityError(hostVersion, companionVersion) {

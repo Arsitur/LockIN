@@ -35,13 +35,13 @@ test('Chrome blocks keyword requests only during active category timers, includi
     },
   ];
   state.settings.accent = '#a78bfa';
-  const file = join(ext, 'background.js');
+  const file = join(ext, 'chrome-background.js');
   const original = await readFile(file, 'utf8');
   await writeFile(
     file,
     original.replace(
-      'async function initialize() {',
-      `async function initialize() { globalThis.applyTestSnapshot = (state) => enqueue(state, false); await chrome.storage.local.set({snapshot:${JSON.stringify(state)}});`,
+      'async function restoreConnection() {',
+      `async function restoreConnection() { globalThis.applyTestSnapshot = (state) => enqueue(state, false); await chrome.storage.local.set({snapshot:${JSON.stringify(state)}});`,
     ),
   );
   const context = await chromium.launchPersistentContext(
@@ -81,15 +81,10 @@ test('Chrome blocks keyword requests only during active category timers, includi
       '/search?q=HENTAI',
     ];
     for (const path of requests) {
-      const ok = await page.evaluate(async (path) => {
-        try {
-          await fetch(path);
-          return true;
-        } catch {
-          return false;
-        }
-      }, path);
-      expect(ok).toBe(false);
+      const blocked = await context.newPage();
+      await blocked.goto(`http://127.0.0.1:${port}${path}`).catch(() => {});
+      await expect.poll(() => blocked.url()).toContain('blocked.html');
+      await blocked.close();
     }
     expect(hits.filter((path) => path.startsWith('/search'))).toEqual([]);
     await page.evaluate(() => (location.hash = 'hentai'));

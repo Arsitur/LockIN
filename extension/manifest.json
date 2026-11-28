@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "LockIN — Your quiet companion",
   "description": "The browser companion for LockIN. Real network blocking, controlled by your desktop app.",
-  "version": "1.3.1",
+  "version": "1.8.1",
   "minimum_chrome_version": "128",
   "permissions": [
     "declarativeNetRequest",
@@ -11,12 +11,18 @@
     "alarms",
     "tabs",
     "webNavigation",
-    "contextMenus"
+    "contextMenus",
+    "scripting"
   ],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "background": {
+    "service_worker": "chrome-background.js",
+    "type": "module"
+  },
   "commands": {
     "_execute_action": {
-      "suggested_key": { "default": "Alt+Shift+L" },
+      "suggested_key": {
+        "default": "Alt+Shift+L"
+      },
       "description": "Add the current website to LockIN"
     }
   },
@@ -34,5 +40,38 @@
     "32": "icons/32.png",
     "48": "icons/48.png",
     "128": "icons/128.png"
-  }
+  },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "focus-content.js"
+      ],
+      "css": [
+        "focus-content.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": false
+    }
+  ]
 }

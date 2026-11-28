@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "attention-fade",
+  "version": "1.0.0",
+  "name": "Attention Fade",
+  "description": "Reduce color across the page in five gradual levels as you spend active time on the site.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

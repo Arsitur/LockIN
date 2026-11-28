@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "time-reality-check",
+  "version": "1.0.0",
+  "name": "Time Reality Check",
+  "description": "Keep a small live timer on the page showing active time on this domain.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

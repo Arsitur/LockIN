@@ -1,0 +1,3 @@
+//! A disposable, read-only 1.2 protocol fixture for native messaging tests.
+use std::io::{Read,Write};
+fn main(){let mut input=std::io::stdin().lock();let mut output=std::io::stdout().lock();loop{let mut header=[0;4];if input.read_exact(&mut header).is_err(){break;}let len=u32::from_le_bytes(header) as usize;if len>1024*1024{break;}let mut bytes=vec![0;len];if input.read_exact(&mut bytes).is_err(){break;}let response=format!("{{\"type\":\"state\",\"state\":{},\"extensionVersion\":\"1.2.0\",\"protocolVersion\":2}}",include_str!("../src-tauri/default-state.json"));let data=response.as_bytes();if output.write_all(&(data.len() as u32).to_le_bytes()).is_err()||output.write_all(data).is_err()||output.flush().is_err(){break;}}}

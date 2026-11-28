@@ -1,0 +1,130 @@
+{
+  "infinite-scroll-killer": {
+    "hosts": [
+      "reddit.com",
+      "x.com",
+      "twitter.com",
+      "instagram.com",
+      "youtube.com"
+    ],
+    "fields": [
+      {
+        "key": "batch",
+        "label": "Posts per batch",
+        "default": 12,
+        "min": 3,
+        "max": 50
+      }
+    ]
+  },
+  "distraction-delay": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": [
+      {
+        "key": "delay",
+        "label": "Wait seconds",
+        "default": 7,
+        "min": 1,
+        "max": 60
+      }
+    ]
+  },
+  "session-expiry": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": [
+      {
+        "key": "minutes",
+        "label": "Active minutes before pause",
+        "default": 10,
+        "min": 1,
+        "max": 180
+      },
+      {
+        "key": "extend",
+        "label": "Extension minutes",
+        "default": 5,
+        "min": 1,
+        "max": 60
+      }
+    ]
+  },
+  "search-only": {
+    "hosts": ["youtube.com", "reddit.com"],
+    "fields": []
+  },
+  "attention-fade": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": [
+      {
+        "key": "minutes",
+        "label": "Active minutes to reach maximum fade",
+        "default": 15,
+        "min": 1,
+        "max": 180
+      },
+      {
+        "key": "strength",
+        "label": "Maximum desaturation (%)",
+        "default": 100,
+        "min": 10,
+        "max": 100
+      },
+      {
+        "key": "restore",
+        "label": "Minutes to restore color",
+        "default": 2,
+        "min": 1,
+        "max": 15
+      }
+    ]
+  },
+  "time-reality-check": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": []
+  },
+  "rabbit-hole-breaker": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": [
+      {
+        "key": "pages",
+        "label": "Pages before a pause",
+        "default": 8,
+        "min": 2,
+        "max": 50
+      }
+    ]
+  },
+  "progressive-friction": {
+    "hosts": ["youtube.com", "reddit.com", "x.com", "instagram.com"],
+    "fields": [
+      {
+        "key": "second",
+        "label": "Second visit wait (seconds)",
+        "default": 3,
+        "min": 0,
+        "max": 60
+      },
+      {
+        "key": "third",
+        "label": "Third visit wait (seconds)",
+        "default": 8,
+        "min": 0,
+        "max": 60
+      },
+      {
+        "key": "later",
+        "label": "Later visit wait (seconds)",
+        "default": 15,
+        "min": 0,
+        "max": 120
+      },
+      {
+        "key": "reset",
+        "label": "Reset after inactive minutes",
+        "default": 30,
+        "min": 1,
+        "max": 180
+      }
+    ]
+  }
+}

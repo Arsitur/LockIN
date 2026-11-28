@@ -32,8 +32,25 @@ pub fn validate_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Default)]
+pub struct Enforcement {
+    pub errors: Vec<String>,
+    pub blocked: BTreeSet<String>,
+}
+
+pub fn enforce(paths: &BTreeSet<String>) -> Enforcement {
+    inspect(paths, true).unwrap_or_else(|error| Enforcement {
+        errors: vec![error],
+        ..Enforcement::default()
+    })
+}
+
+pub fn running_paths(paths: &BTreeSet<String>) -> Result<BTreeSet<String>, String> {
+    Ok(inspect(paths, false)?.blocked)
+}
+
 #[cfg(windows)]
-pub fn enforce(paths: &BTreeSet<String>) -> Vec<String> {
+fn inspect(paths: &BTreeSet<String>, close: bool) -> Result<Enforcement, String> {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
         System::{
@@ -48,7 +65,7 @@ pub fn enforce(paths: &BTreeSet<String>) -> Vec<String> {
         },
     };
     if paths.is_empty() {
-        return vec![];
+        return Ok(Enforcement::default());
     }
     let paths: BTreeSet<_> = paths.iter().map(|p| normalize_path(p)).collect();
     let names: BTreeSet<_> = paths
@@ -56,10 +73,11 @@ pub fn enforce(paths: &BTreeSet<String>) -> Vec<String> {
         .filter_map(|p| p.rsplit('\u{005c}').next().map(str::to_string))
         .collect();
     let mut errors = BTreeSet::new();
+    let mut blocked = BTreeSet::new();
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return vec!["Could not inspect running applications.".into()];
+            return Err("Could not inspect running applications.".into());
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
@@ -86,8 +104,10 @@ pub fn enforce(paths: &BTreeSet<String>) -> Vec<String> {
                                     "Cannot close {name}: it may be running as administrator."
                                 ));
                             } else {
-                                if TerminateProcess(process, 1) == 0 {
+                                if close && TerminateProcess(process, 1) == 0 {
                                     errors.insert(format!("Windows did not allow closing {name}."));
+                                } else {
+                                    blocked.insert(path);
                                 }
                                 CloseHandle(process);
                             }
@@ -102,11 +122,14 @@ pub fn enforce(paths: &BTreeSet<String>) -> Vec<String> {
         }
         CloseHandle(snapshot);
     }
-    errors.into_iter().collect()
+    Ok(Enforcement {
+        errors: errors.into_iter().collect(),
+        blocked,
+    })
 }
 #[cfg(not(windows))]
-pub fn enforce(_: &BTreeSet<String>) -> Vec<String> {
-    vec![]
+fn inspect(_: &BTreeSet<String>, _: bool) -> Result<Enforcement, String> {
+    Ok(Enforcement::default())
 }
 #[cfg(all(test, windows))]
 mod tests {
@@ -146,6 +169,9 @@ mod tests {
         let mut blocked = spawn(&target);
         let mut allowed = spawn(&control);
         let paths = [target.to_string_lossy().to_string()].into_iter().collect();
+        let running = running_paths(&paths);
+        let inspection_kept_running = blocked.try_wait().unwrap().is_none()
+            && allowed.try_wait().unwrap().is_none();
         for _ in 0..60 {
             enforce(&paths);
             if blocked.try_wait().unwrap().is_some() {
@@ -155,11 +181,23 @@ mod tests {
         }
         let killed = blocked.try_wait().unwrap().is_some();
         let unaffected = allowed.try_wait().unwrap().is_none();
+        let after_closing = running_paths(&paths);
         let _ = blocked.kill();
         let _ = blocked.wait();
         let _ = allowed.kill();
         let _ = allowed.wait();
         std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            running.unwrap(),
+            [normalize_path(&target.to_string_lossy())]
+                .into_iter()
+                .collect()
+        );
+        assert!(
+            inspection_kept_running,
+            "Inspection must leave the applications running"
+        );
+        assert!(after_closing.unwrap().is_empty());
         assert!(killed, "Selected executable should be terminated");
         assert!(
             unaffected,

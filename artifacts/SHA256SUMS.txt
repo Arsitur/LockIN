@@ -1,0 +1,7 @@
+3ee3089aa73d9444a5bbe11503ec6edaf0c1f0bb4f53ee4f721d0fa754fbbbd3  LockIN_1.7.0_x64-setup.exe
+7b5e101b8f051b5ecbb9653b0c71b88c1578328a70a8a3006931f0487b866caf  LockIN-1.7.0.exe
+5293d13c1ead9152e067a9716d68a64b972f1590f31a16c20220cd83781bc5a4  LockIN-Chrome-extension-1.7.0.zip
+84f450253c5eb25aa9abe4ab88d61a6ce69f89322b968f5691c437982b3a0c26  LockIN-Firefox-1.7.0-unsigned.xpi
+93ce3db710e3871e03c0cd427033a4ae55f21c792dc9fefdabbfb704583d341b  LockIN-Firefox-1.7.0-source.zip
+d08482bcbbc55c3e5ce14767cd2fe4e1fde4ba61ccdca1842fbcc16258f0138f  LockIN-plugin-nsfw-guard-1.0.0.zip
+6d1ec376e02e751fa11e1ae1809ea34ed66fd71e8ab2a5e98c83057de341b7b7  LockIN-plugin-hide-shorts-1.0.0.zip

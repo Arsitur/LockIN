@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "session-expiry",
+  "version": "1.0.0",
+  "name": "Session Expiry",
+  "description": "Pause a site after a timed session and offer Leave or Extend.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

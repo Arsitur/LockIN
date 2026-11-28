@@ -35,14 +35,14 @@ test('an unsupported encoded keyword cannot disable domain blocking or literal f
         blockedKeywords: [word],
       },
     ];
-    const background = join(ext, 'background.js');
+    const background = join(ext, 'chrome-background.js');
     await writeFile(
       background,
       (await readFile(background, 'utf8'))
         .replace('function connect() {', 'function connect() { return;')
         .replace(
-          'async function initialize() {',
-          `async function initialize() {await chrome.storage.local.set({snapshot:${JSON.stringify(state)}});`,
+          'async function restoreConnection() {',
+          `async function restoreConnection() {await chrome.storage.local.set({snapshot:${JSON.stringify(state)}});`,
         ),
     );
     context = await chromium.launchPersistentContext(join(root, 'profile'), {
@@ -81,15 +81,9 @@ test('an unsupported encoded keyword cannot disable domain blocking or literal f
     expect(hits).toEqual([]);
     const allowed = await context.newPage();
     await allowed.goto(`http://127.0.0.1:${port}/safe`);
-    const reached = await allowed.evaluate(async (word) => {
-      try {
-        await fetch('/' + word);
-        return true;
-      } catch {
-        return false;
-      }
-    }, word);
-    expect(reached).toBe(false);
+    await allowed.goto(`http://127.0.0.1:${port}/${word}`).catch(() => {});
+    await expect.poll(() => allowed.url()).toContain('blocked.html');
+    expect(hits).not.toContain('/' + word);
     const encoded = [...word]
       .map((c) => '%' + c.charCodeAt(0).toString(16))
       .join('');

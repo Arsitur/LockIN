@@ -19,6 +19,9 @@ fn check_bundle_version(installed: &str, bundled: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn prepare() -> Result<BundleInfo, String> {
+    prepare_for(false)
+}
+pub fn prepare_for(firefox: bool) -> Result<BundleInfo, String> {
     if let Ok(state) = crate::read_state() {
         if strict_until(&state, chrono::Local::now()).is_some() {
             return Err(
@@ -26,7 +29,11 @@ pub fn prepare() -> Result<BundleInfo, String> {
             );
         }
     }
-    let root = data_dir().join("chrome-extension");
+    let root = data_dir().join(if firefox {
+        "firefox-extension"
+    } else {
+        "chrome-extension"
+    });
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
@@ -44,7 +51,11 @@ pub fn prepare() -> Result<BundleInfo, String> {
     }
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let manifest = BUNDLE
-        .get_file("manifest.json")
+        .get_file(if firefox {
+            "manifest.firefox.json"
+        } else {
+            "manifest.json"
+        })
         .ok_or("The bundled manifest is missing.")?;
     let bundled: serde_json::Value =
         serde_json::from_slice(manifest.contents()).map_err(|e| e.to_string())?;
@@ -104,7 +115,10 @@ pub fn prepare() -> Result<BundleInfo, String> {
     })
 }
 pub fn open_folder() -> Result<(), String> {
-    let bundle = prepare()?;
+    open_folder_for(false)
+}
+pub fn open_folder_for(firefox: bool) -> Result<(), String> {
+    let bundle = prepare_for(firefox)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -125,7 +139,7 @@ pub struct QuickAdd {
     pub category_id: String,
 }
 pub fn add_website(state: &mut AppState, request: &QuickAdd) -> Result<String, String> {
-    if !valid_domain(&request.domain)
+    if !valid_site_address(&request.domain)
         || request.name.len() > 240
         || !state.categories.iter().any(|c| c.id == request.category_id)
     {
@@ -144,6 +158,7 @@ pub fn add_website(state: &mut AppState, request: &QuickAdd) -> Result<String, S
     let before = state.clone();
     let id = uuid::Uuid::new_v4().to_string();
     state.sites.push(Site {
+        created_at: timestamp(),
         id: id.clone(),
         name: if request.name.trim().is_empty() {
             request.domain.clone()
@@ -153,6 +168,9 @@ pub fn add_website(state: &mut AppState, request: &QuickAdd) -> Result<String, S
         domain: request.domain.clone(),
         category_id: request.category_id.clone(),
         enabled: true,
+        category_disabled: false,
+        paths: vec![],
+        exceptions: vec![],
         custom_icon: None,
         duration_minutes: None,
     });
@@ -260,6 +278,8 @@ mod tests {
             app_paths: vec![],
             category_ids: vec!["social".into()],
             unlock: None,
+            site_rules: None,
+            keyword_policies: None,
         });
         state.migrate();
         let request = QuickAdd {

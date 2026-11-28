@@ -1,15 +1,16 @@
 {
   "name": "lockin",
-  "version": "1.3.1",
+  "version": "1.8.1",
   "description": "Make room for focus. A local-first Svelte + Tauri distraction blocker.",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "vite build",
+    "build": "npm run build:extension && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "tauri": "tauri",
     "test": "playwright test",
-    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml"
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "build:extension": "node scripts/build-extension.mjs"
   },
   "keywords": [],
   "author": "",
@@ -17,6 +18,11 @@
   "dependencies": {
     "@lucide/svelte": "^1.70.0",
     "@tauri-apps/api": "^2.12.4",
+    "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-backend-cpu": "4.22.0",
+    "@tensorflow/tfjs-backend-webgl": "4.22.0",
+    "@tensorflow/tfjs-core": "4.22.0",
+    "@tensorflow/tfjs-layers": "4.22.0",
     "simple-icons": "^16.37.0",
     "svelte": "^5.57.3"
   },
@@ -26,11 +32,13 @@
     "@tauri-apps/cli": "^2.12.4",
     "@tsconfig/svelte": "^5.0.8",
     "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
     "prettier": "^3.9.10",
     "prettier-plugin-svelte": "^4.1.1",
     "svelte-check": "^4.7.8",
     "typescript": "^6.0.3",
-    "vite": "^8.3.6"
+    "vite": "^8.3.6",
+    "web-ext": "^10.8.0"
   },
   "type": "module",
   "private": true

@@ -1,0 +1,3 @@
+d829b97d3ceb100400fed776c020690632d31f2d0bce2a22e879960eac8022b2  LockIN_1.5.0_x64-setup.exe
+d97ca0abbf36d95fb3512ad0465f3e60f73c253a3ef2ab0c2dfe9bd790e8553d  LockIN-1.5.0.exe
+d45d98de38bedf271b35ee0c473930e272261b0bf33859aaa3b93c1719b1a6dc  LockIN-Chrome-extension-1.5.0.zip

@@ -263,3 +263,27 @@ button:disabled {
   text-align: center;
   margin-top: 11px;
 }
+
+#quick-membership {
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  font-size: 11px;
+  margin: 14px 0;
+}
+.shortcut-row button {
+  width: auto;
+  margin: 0;
+  font-size: 11px;
+  padding: 8px 10px;
+}
+#quick-categories button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

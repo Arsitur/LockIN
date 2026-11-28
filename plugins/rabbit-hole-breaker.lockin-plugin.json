@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "rabbit-hole-breaker",
+  "version": "1.0.0",
+  "name": "Rabbit Hole Breaker",
+  "description": "Pause after a configurable number of page changes on the same site.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

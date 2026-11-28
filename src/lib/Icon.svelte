@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    Puzzle,
     LayoutGrid,
     Clock3,
     ShieldCheck,
@@ -14,6 +15,7 @@
     ArrowRight,
     ChevronDown,
     ChevronRight,
+    ChevronLeft,
     Check,
     X,
     Search,
@@ -71,6 +73,7 @@
   export let size = 20;
   export let strokeWidth = 1.7;
   const icons: Record<string, typeof LayoutGrid> = {
+    plugins: Puzzle,
     grid: LayoutGrid,
     clock: Clock3,
     shield: ShieldCheck,
@@ -85,6 +88,7 @@
     arrow: ArrowRight,
     down: ChevronDown,
     right: ChevronRight,
+    left: ChevronLeft,
     check: Check,
     x: X,
     search: Search,

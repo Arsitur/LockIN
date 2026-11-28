@@ -21,7 +21,7 @@ async function seed(page: Page, fn: (s: AppState) => void = () => {}) {
   await page.reload();
   await expect(
     page.getByRole('button', { name: 'Lights Out', exact: true }),
-  ).toBeEnabled();
+  ).toBeDisabled();
 }
 
 test('new websites inherit a running manual category lock and Overview shows the deadline', async ({
@@ -33,10 +33,8 @@ test('new websites inherit a running manual category lock and Overview shows the
     .getByRole('button', { name: /Social media/ })
     .click();
   await page.getByRole('button', { name: 'Lights Out', exact: true }).click();
-  await expect(
-    page.locator('.category-card').filter({ hasText: 'Social media' }),
-  ).toContainText('Locked until');
-  await page.getByRole('button', { name: 'Add website', exact: true }).click();
+  await expect(page.locator('.category-context')).toContainText('Locked until');
+  await page.getByRole('button', { name: 'Add element', exact: true }).click();
   await page.getByLabel('Website address').fill('example.org');
   await page
     .getByRole('dialog')
@@ -94,7 +92,16 @@ test('website SVG and custom icon choices persist and category choices are expan
   await page.getByRole('button', { name: /Overview/ }).click();
   await page.getByRole('button', { name: 'Actions for Instagram' }).click();
   await page.getByRole('button', { name: 'Edit website', exact: true }).click();
-  await page.getByLabel('Custom website icon').selectOption('game');
+  const picker = page.getByLabel(/^Custom website icon,/);
+  const options = page.getByRole('group', { name: 'Website icon options' });
+  await expect(picker).toContainText('Globe');
+  await expect(options).toHaveCount(0);
+  await picker.click();
+  const game = options.getByRole('button', { name: 'Game', exact: true });
+  await expect(game.locator('svg')).toBeVisible();
+  await game.click();
+  await expect(picker).toContainText('Game');
+  await expect(options).toHaveCount(0);
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(
     page.locator('.website-row').first().locator('[data-site-icon="custom"]'),
@@ -132,16 +139,31 @@ test('URL filters can be configured and are protected during focus', async ({
   page,
 }) => {
   await seed(page);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Filtering & protection' }).click();
+  await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
+    .click();
   await page.getByRole('switch', { name: 'Enable URL keyword filter' }).click();
   await page.getByLabel('New URL keywords').fill('gambling, casino');
   await page.getByRole('button', { name: 'Add words', exact: true }).click();
   await expect(page.locator('.keyword-tags')).toContainText('casino');
   await page.getByRole('button', { name: /Overview/ }).click();
+  await page
+    .getByRole('checkbox', { name: 'Include Social media in next start' })
+    .click();
   await page.getByRole('button', { name: 'Lights Out', exact: true }).click();
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('button', { name: 'Filtering & protection' }).click();
+  await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
+    .click();
   await expect(
     page.getByRole('switch', { name: 'Enable URL keyword filter' }),
   ).toBeDisabled();

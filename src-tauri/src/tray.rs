@@ -120,6 +120,24 @@ pub fn icon(accent: &str, seconds: Option<i64>) -> Image<'static> {
     Image::new_owned(data, 32, 32)
 }
 pub fn setup(app: &tauri::App) -> tauri::Result<()> {
+    use tauri_plugin_notification::{Action, ActionType, NotificationExt};
+    let _ = app
+        .notification()
+        .register_action_types(vec![ActionType::builder("review-plan")
+            .actions(vec![Action::builder("review", "Review plan").build()])
+            .build()]);
+    let review_handle = app.handle().clone();
+    let _ = app.notification().on_action(move |action| {
+        if ["tap", "review"].contains(&action.action_id()) {
+            let id = action
+                .notification()
+                .and_then(|n| n.extra().get("scheduleId"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            show(&review_handle);
+            let _ = review_handle.emit("review-schedule", id);
+        }
+    });
     let open = MenuItem::with_id(app, "show", "Open LockIN", true, None::<&str>)?;
     let status = MenuItem::with_id(app, "countdown", "Ready when you are", false, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit LockIN", true, None::<&str>)?;
@@ -161,6 +179,14 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(2);
         let mut previous_accent = String::new();
+        let mut last_deadline = None;
+        let mut last_app_block = None;
+        let mut last_block_sound = Instant::now() - Duration::from_secs(5);
+        let mut warned: std::collections::BTreeSet<String> =
+            std::fs::read(crate::data_dir().join("schedule-warning-receipts.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default();
         loop {
             crate::companion::process_inbox(&handle);
             let engine = handle.state::<Engine>();
@@ -174,8 +200,28 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
             };
             let now = chrono::Local::now();
             let apps = blocked_app_paths(&snapshot, now);
-            let errors = app_guard::enforce(&apps);
+            let enforcement = app_guard::enforce(&apps);
+            if let Some(path) = enforcement.blocked.iter().next() {
+                let name = snapshot
+                    .apps
+                    .iter()
+                    .find(|app| app_guard::normalize_path(&app.path) == *path)
+                    .map(|app| app.name.clone())
+                    .unwrap_or_else(|| path.rsplit('\\').next().unwrap_or(path).to_owned());
+                last_app_block = Some((name, Instant::now()));
+                if snapshot.settings.app_block_sound
+                    && last_block_sound.elapsed() >= Duration::from_secs(2)
+                {
+                    let _ = play_sound(include_bytes!("../../src/assets/app-blocked.wav"));
+                    last_block_sound = Instant::now();
+                }
+            }
             if last.elapsed() >= Duration::from_secs(1) {
+                // Finalize verification and recovery even after leaving the Updates screen.
+                if crate::updates::current().is_some_and(|u| u.status == "checking") {
+                    let _ = crate::updates::status();
+                }
+                crate::experience::notify_upcoming(&handle, &snapshot, &mut warned);
                 let mut ends: Vec<_> = snapshot
                     .sessions
                     .iter()
@@ -190,6 +236,16 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                         .map(|s| schedule_occurrence_end(s, now)),
                 );
                 let timer_count = ends.len();
+                let deadline = ends.iter().max().copied();
+                if completion_due(
+                    last_deadline,
+                    deadline,
+                    now.timestamp_millis(),
+                    snapshot.settings.completion_chime,
+                ) {
+                    let _ = play_completion_sound();
+                }
+                last_deadline = deadline;
                 let seconds = ends
                     .into_iter()
                     .min()
@@ -202,11 +258,17 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                         )
                     })
                     .unwrap_or_else(|| "Ready when you are".into());
-                let tooltip = format!(
-                    "LockIN — {caption} · {} websites · {} apps",
-                    blocked_domains(&snapshot, now).len(),
-                    apps.len()
-                );
+                let tooltip = match &last_app_block {
+                    Some((name, time)) if time.elapsed() < Duration::from_secs(30) => format!(
+                        "LockIN blocked {} · {caption}",
+                        name.chars().take(45).collect::<String>()
+                    ),
+                    _ => format!(
+                        "LockIN — {caption} · {} websites · {} apps",
+                        blocked_domains(&snapshot, now).len(),
+                        apps.len()
+                    ),
+                };
                 if let Some(tray) = handle.tray_by_id("focus") {
                     let _ = tray.set_icon(Some(icon(&snapshot.settings.accent, seconds)));
                     let _ = tray.set_tooltip(Some(&tooltip));
@@ -229,13 +291,41 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
                     tray: true,
                     tooltip,
                     blocked_apps: apps.len(),
-                    guard_errors: errors,
+                    guard_errors: enforcement.errors,
                 };
                 last = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(250));
         }
     });
+    Ok(())
+}
+fn completion_due(previous: Option<i64>, current: Option<i64>, now: i64, enabled: bool) -> bool {
+    enabled && current.is_none() && previous.is_some_and(|end| now >= end)
+}
+#[tauri::command]
+pub fn play_completion_sound() -> Result<(), String> {
+    play_sound(include_bytes!("../../src/assets/completion.wav"))
+}
+fn play_sound(sound: &'static [u8]) -> Result<(), String> {
+    #[cfg(not(windows))]
+    let _ = sound;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+        // Static storage must outlive asynchronous playback. A bundled WAV also works
+        // when the Windows default notification event has no assigned sound.
+        if unsafe {
+            PlaySoundW(
+                sound.as_ptr().cast(),
+                std::ptr::null_mut(),
+                SND_ASYNC | SND_MEMORY | SND_NODEFAULT,
+            )
+        } == 0
+        {
+            return Err("Windows could not play the completion sound. Check the output device and LockIN volume in the volume mixer.".into());
+        }
+    }
     Ok(())
 }
 fn show(app: &tauri::AppHandle) {
@@ -248,6 +338,14 @@ fn show(app: &tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completion_chime_only_follows_the_final_natural_deadline() {
+        assert!(!completion_due(Some(100), Some(200), 100, true));
+        assert!(completion_due(Some(200), None, 200, true));
+        assert!(!completion_due(None, None, 300, true));
+        assert!(!completion_due(Some(400), None, 300, true));
+        assert!(!completion_due(Some(200), None, 200, false));
+    }
     #[test]
     fn tray_countdown_has_real_frames_and_colors() {
         assert_eq!(countdown_text(3599), "59:59");

@@ -1,0 +1,618 @@
+import { activePluginConfigs } from './plugin-rules.js';
+import {
+  configurePlugins,
+  receivePluginAsset,
+  disconnectPlugins,
+  handlePluginRequest,
+} from './plugin-host.js';
+const chrome = globalThis.browser || globalThis.chrome;
+const isFirefox =
+  !!chrome.runtime.getManifest().browser_specific_settings?.gecko;
+import {
+  getBlockedDomains,
+  makeRules,
+  getSiteRules,
+  makeSiteRules,
+  coverageFingerprint,
+  nextBoundary,
+  supportedKeywordRules,
+  matchedKeyword,
+} from './rules.js';
+import { appearance } from './appearance.js';
+import {
+  compareVersions,
+  bridgeCompatibilityError,
+  updateCompatibilityError,
+} from './bridge-health.js';
+
+let port = null,
+  snapshot = null,
+  reconnectTimer,
+  heartbeatTimer,
+  applied = false;
+let queue = Promise.resolve();
+let connectionEpoch = 0;
+let lastAppearance = '';
+const pendingAdds = new Map();
+let updateCheckAt = 0;
+let desktopVersion = '';
+let appliedReport = null;
+let appliedSignature = '';
+const bootedAt = Date.now();
+let resumeConnectionAt = 0;
+const pendingProbes = new Set();
+const pluginTabs = new Set();
+async function ensurePluginTabs(state) {
+  if (!activePluginConfigs(state).length) return;
+  for (const tab of await chrome.tabs.query({})) {
+    if (!tab.id || !/^https?:/.test(tab.url || '') || pluginTabs.has(tab.id))
+      continue;
+    pluginTabs.add(tab.id);
+    try {
+      const response = await chrome.tabs.sendMessage(tab.id, {
+        type: 'plugin_ping',
+      });
+      if (response?.alive) continue;
+    } catch {}
+    try {
+      await chrome.scripting.insertCSS({
+        target: { tabId: tab.id, allFrames: true },
+        files: ['content.css'],
+      });
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        files: ['content.js'],
+      });
+    } catch {
+      pluginTabs.delete(tab.id);
+    }
+  }
+}
+configurePlugins((message) => {
+  if (!port) throw Error('Open LockIN to load the image model.');
+  port.postMessage(message);
+});
+function signature(rules) {
+  return rules
+    .map((r) =>
+      JSON.stringify([
+        r.condition.requestDomains || [],
+        r.condition.initiatorDomains || [],
+        r.condition.regexFilter || '',
+        !!r.condition.isUrlFilterCaseSensitive,
+        r.action.type,
+        r.priority,
+        r.condition.resourceTypes || [],
+      ]),
+    )
+    .sort()
+    .join('|');
+}
+
+async function applyState(state, connected) {
+  snapshot = state;
+  const domains = getBlockedDomains(state);
+  const rules = await chrome.declarativeNetRequest.getDynamicRules();
+  const keywords = await supportedKeywordRules(
+    state,
+    async (regex) =>
+      (
+        await chrome.declarativeNetRequest.isRegexSupported({
+          regex,
+          isCaseSensitive: false,
+        })
+      ).isSupported,
+  );
+  const domainRules = makeSiteRules(getSiteRules(state));
+  const nextRules = [...domainRules, ...keywords.rules];
+  const changed = signature(rules) !== signature(nextRules);
+  if (changed) {
+    const previous = new Set(
+      rules.flatMap((r) => r.condition.requestDomains || []),
+    );
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: rules.map((r) => r.id),
+      addRules: nextRules,
+    });
+    // Reload newly blocked tabs to terminate existing media and live connections.
+    const newlyBlocked = domains.filter((d) => !previous.has(d));
+    if (newlyBlocked.length) {
+      const tabs = await chrome.tabs.query({});
+      for (const tab of tabs) {
+        try {
+          const host = new URL(tab.url || '').hostname;
+          if (
+            tab.id &&
+            newlyBlocked.some((d) => host === d || host.endsWith(`.${d}`))
+          )
+            await chrome.tabs.reload(tab.id, { bypassCache: true });
+        } catch {
+          /* A tab can disappear during a reload. */
+        }
+      }
+    }
+  }
+  const installed = await chrome.declarativeNetRequest.getDynamicRules();
+  if (signature(installed) !== signature(nextRules))
+    throw new Error(
+      'Chrome did not install the expected protection rules. Reconnect and test protection.',
+    );
+  appliedSignature = signature(nextRules);
+  appliedReport = {
+    browser: isFirefox ? 'firefox' : 'chrome',
+    fingerprint: coverageFingerprint(state),
+    domains,
+    domainRules: domainRules.length,
+    keywordRules: keywords.rules.length,
+    warnings: keywords.warnings,
+    rulesVerified: true,
+  };
+  const next = nextBoundary(state);
+  await chrome.alarms.clear('boundary');
+  if (next)
+    await chrome.alarms.create('boundary', {
+      when: Math.max(Date.now() + 100, next),
+    });
+  await chrome.action.setBadgeText({
+    text: domains.length ? String(domains.length) : '',
+  });
+  const colors = appearance(state.settings);
+  await chrome.action.setBadgeBackgroundColor({ color: colors.accent });
+  await chrome.action.setBadgeTextColor({ color: colors.contrast });
+  if (lastAppearance !== colors.accent) {
+    const canvas = new OffscreenCanvas(32, 32),
+      context = canvas.getContext('2d');
+    context.fillStyle = colors.accent;
+    context.beginPath();
+    context.roundRect(0, 0, 32, 32, 8);
+    context.fill();
+    context.fillStyle = colors.contrast;
+    context.fillRect(8, 8, 4, 16);
+    context.fillRect(8, 20, 15, 4);
+    context.fillRect(18, 8, 7, 4);
+    context.fillRect(21, 8, 4, 8);
+    await chrome.action.setIcon({
+      imageData: context.getImageData(0, 0, 32, 32),
+    });
+    lastAppearance = colors.accent;
+  }
+  await chrome.storage.local.set({
+    snapshot: state,
+    blockedDomains: domains,
+    connected,
+    lastSync: connected
+      ? Date.now()
+      : (await chrome.storage.local.get('lastSync')).lastSync || 0,
+    error: '',
+    ruleReport: appliedReport,
+    ruleWarnings: keywords.warnings.length
+      ? 'Some longer keywords exceed Chrome’s encoded-rule limit. Basic URL matching and decoded navigation filtering remain active. Website blocking is fully applied.'
+      : '',
+  });
+  applied = true;
+  ensurePluginTabs(state).catch(() => {});
+  if (changed) {
+    const tabs = await chrome.tabs.query({});
+    for (const tab of tabs)
+      if (tab.id && matchedKeyword(tab.url, state))
+        await blockKeywordTab(tab.id);
+  }
+}
+async function blockKeywordTab(tabId) {
+  await chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [900000 + tabId],
+    addRules: [
+      {
+        id: 900000 + tabId,
+        priority: 2000,
+        action: { type: 'block' },
+        condition: {
+          tabIds: [tabId],
+          urlFilter: '|http',
+          resourceTypes: [
+            'main_frame',
+            'sub_frame',
+            'xmlhttprequest',
+            'script',
+            'image',
+            'media',
+            'websocket',
+            'other',
+          ],
+        },
+      },
+    ],
+  });
+  try {
+    await chrome.tabs.update(tabId, {
+      url: chrome.runtime.getURL('blocked.html'),
+    });
+  } catch {}
+  setTimeout(
+    () =>
+      chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [900000 + tabId],
+      }),
+    150,
+  );
+}
+async function inspectNavigation(details) {
+  if (
+    details.frameId !== 0 ||
+    details.url.startsWith(chrome.runtime.getURL(''))
+  )
+    return;
+  if (matchedKeyword(details.url, snapshot))
+    await blockKeywordTab(details.tabId);
+  else
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [900000 + details.tabId],
+    });
+}
+chrome.webNavigation.onHistoryStateUpdated.addListener(inspectNavigation);
+chrome.webNavigation.onReferenceFragmentUpdated.addListener(inspectNavigation);
+chrome.webNavigation.onBeforeNavigate.addListener(inspectNavigation);
+chrome.tabs.onRemoved.addListener((tabId) =>
+  chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [900000 + tabId],
+  }),
+);
+async function checkUpdate() {
+  if (Date.now() - updateCheckAt < 10000) return;
+  updateCheckAt = Date.now();
+  try {
+    const manifest = await (
+      await fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+    ).json();
+    const comparison = compareVersions(
+      manifest.version,
+      chrome.runtime.getManifest().version,
+    );
+    if (comparison === null || comparison < 0) {
+      await chrome.storage.local.set({
+        updateError:
+          'An older desktop overwrote the managed companion files. Open the latest LockIN app and prepare the companion again. Automatic downgrade was blocked.',
+      });
+    } else if (comparison > 0) {
+      await chrome.storage.local.set({ lastReload: Date.now() });
+      chrome.runtime.reload();
+    }
+  } catch {}
+}
+async function runProbe(probe) {
+  if (pendingProbes.has(probe.id)) return;
+  pendingProbes.add(probe.id);
+  const ids = [1900000000, 1900000001];
+  let controlOk = false,
+    blockedRequestDenied = false,
+    persistentRulesMatch = false;
+  const base = `http://127.0.0.1:${probe.port}`;
+  try {
+    const condition = (path) => ({
+      requestDomains: ['127.0.0.1'],
+      regexFilter: `^http://127\\.0\\.0\\.1:${probe.port}/${path}/${probe.id}$`,
+      resourceTypes: ['xmlhttprequest'],
+    });
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: ids,
+      addRules: [
+        {
+          id: ids[0],
+          priority: 4000,
+          action: { type: 'allow' },
+          condition: condition('control'),
+        },
+        {
+          id: ids[1],
+          priority: 4001,
+          action: { type: 'block' },
+          condition: condition('blocked'),
+        },
+      ],
+    });
+    controlOk = (
+      await fetch(`${base}/control/${probe.id}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4000),
+      })
+    ).ok;
+    try {
+      await fetch(`${base}/blocked/${probe.id}`, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(4000),
+      });
+    } catch {
+      blockedRequestDenied = true;
+    }
+    persistentRulesMatch =
+      signature(await chrome.declarativeNetRequest.getDynamicRules()) ===
+      appliedSignature;
+  } catch {
+  } finally {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: ids,
+    });
+    port?.postMessage({
+      type: 'protection_test_result',
+      id: probe.id,
+      controlOk,
+      blockedRequestDenied,
+      persistentRulesMatch,
+    });
+  }
+}
+function enqueue(state, connected) {
+  queue = queue
+    .catch(() => {})
+    .then(() => applyState(state, connected))
+    .catch(async (error) => {
+      applied = false;
+      await chrome.storage.local.set({
+        error: String(error),
+        connected: false,
+      });
+    });
+  return queue;
+}
+function requestSync() {
+  try {
+    port?.postMessage({
+      type: 'sync',
+      applied,
+      supportsSessions: true,
+      extensionVersion: chrome.runtime.getManifest().version,
+      protocolVersion: 5,
+      report: appliedReport,
+    });
+  } catch {
+    disconnect();
+  }
+}
+function disconnect() {
+  disconnectPlugins();
+  port = null;
+  desktopVersion = '';
+  applied = false;
+  clearInterval(heartbeatTimer);
+  chrome.storage.local.set({ connected: false });
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(
+    connect,
+    Math.max(5000, resumeConnectionAt - Date.now()),
+  );
+}
+function connect() {
+  clearTimeout(reconnectTimer);
+  if (port) {
+    requestSync();
+    return;
+  }
+  const epoch = ++connectionEpoch;
+  try {
+    const current = chrome.runtime.connectNative('com.lockin.bridge');
+    port = current;
+    current.onMessage.addListener((message) => {
+      if (receivePluginAsset(message)) return;
+      if (message.type === 'state' && message.state?.version === 1) {
+        message.state.pluginPackages = message.plugins || [];
+        desktopVersion = message.extensionVersion || '';
+        const compatibilityError = bridgeCompatibilityError(message);
+        if (compatibilityError) {
+          applied = false;
+          chrome.storage.local.set({
+            connected: false,
+            desktopExtensionVersion: desktopVersion,
+            error: compatibilityError,
+          });
+          current.disconnect();
+          return;
+        }
+        if (message.desktopInstall)
+          current.postMessage({ type: 'prepare_desktop_install' });
+        handleComponentUpdate(message.update).then((reloading) => {
+          if (!reloading)
+            enqueue(message.state, true).then(() => {
+              if (message.test && applied) runProbe(message.test);
+            });
+        });
+        checkUpdate();
+        chrome.storage.local.set({
+          desktopExtensionVersion: message.extensionVersion || '',
+        });
+      } else if (message.type === 'reconnect_required') {
+        applied = false;
+        chrome.storage.local.set({ connected: false, error: message.error });
+        current.disconnect();
+      } else if (message.type === 'test_started') {
+        if (applied) runProbe(message.probe);
+      } else if (message.type === 'desktop_install_ready') {
+        resumeConnectionAt = Date.now() + 15000;
+        chrome.storage.local.set({ resumeConnectionAt });
+        current.disconnect();
+      } else if (message.type === 'quick_add_result') {
+        requestSync();
+        const resolve = pendingAdds.get(message.requestId);
+        if (resolve) {
+          pendingAdds.delete(message.requestId);
+          resolve(message.result);
+        }
+      } else if (message.type === 'extension_updated') {
+        const downgradeError = updateCompatibilityError(
+          message.bundle.version,
+          chrome.runtime.getManifest().version,
+        );
+        if (downgradeError) {
+          chrome.storage.local.set({ updateError: downgradeError });
+          return;
+        }
+        fetch(chrome.runtime.getURL('manifest.json'), { cache: 'no-store' })
+          .then((r) => r.json())
+          .then((manifest) => {
+            if (manifest.version === message.bundle.version) {
+              chrome.storage.local
+                .set({ updateError: '' })
+                .then(() => chrome.runtime.reload());
+            } else
+              chrome.storage.local.set({
+                updateError: `Load the managed folder once: ${message.bundle.path}. Then pair its ID in the desktop app.`,
+              });
+          });
+      } else if (message.type === 'extension_update_error') {
+        chrome.storage.local.set({ updateError: message.error });
+      } else if (message.type === 'error') {
+        applied = false;
+        chrome.storage.local.set({ error: message.error, connected: false });
+      }
+    });
+    current.onDisconnect.addListener(() => {
+      disconnectPlugins();
+      const reason = chrome.runtime.lastError?.message;
+      if (epoch === connectionEpoch) {
+        disconnect();
+        if (reason)
+          chrome.storage.local.set({
+            error: `Native bridge unavailable: ${reason} Open the latest LockIN desktop app and reconnect.`,
+          });
+      }
+    });
+    requestSync();
+    clearInterval(heartbeatTimer);
+    heartbeatTimer = setInterval(requestSync, 2000);
+  } catch {
+    disconnect();
+  }
+}
+async function initialize() {
+  const saved = await chrome.storage.local.get([
+    'snapshot',
+    'resumeConnectionAt',
+  ]);
+  resumeConnectionAt = saved.resumeConnectionAt || 0;
+  snapshot = saved.snapshot || null;
+  if (snapshot) await enqueue(snapshot, false);
+  await chrome.alarms.create('reconcile', { periodInMinutes: 0.5 });
+  if (resumeConnectionAt > Date.now())
+    reconnectTimer = setTimeout(connect, resumeConnectionAt - Date.now());
+  else connect();
+}
+async function handleComponentUpdate(update) {
+  if (!update || isFirefox) return false;
+  const rollback = update.status === 'rolled-back';
+  if (
+    !rollback &&
+    (update.status !== 'checking' || update.startedAt <= bootedAt)
+  )
+    return false;
+  const key = update.id + (rollback ? ':rollback' : ':apply');
+  const stored = await chrome.storage.local.get('componentReload');
+  if (stored.componentReload === key) return false;
+  await chrome.storage.local.set({ componentReload: key });
+  chrome.runtime.reload();
+  return true;
+}
+chrome.alarms.onAlarm.addListener(async () => {
+  if (snapshot) await enqueue(snapshot, !!port);
+  if (!port) connect();
+  else requestSync();
+});
+chrome.runtime.onMessage.addListener((message, _sender, respond) => {
+  if (handlePluginRequest(message, _sender, respond, snapshot, !!port))
+    return true;
+  if (message.type === 'quick_add') {
+    if (!port) {
+      respond({ ok: false, error: 'Connect the LockIN desktop app first.' });
+      return;
+    }
+    const requestId = crypto.randomUUID();
+    let finished = false;
+    pendingAdds.set(requestId, (result) => {
+      if (!finished) {
+        finished = true;
+        respond(result);
+      }
+    });
+    try {
+      port.postMessage({
+        type: 'quick_add',
+        requestId,
+        domain: message.domain,
+        name: message.name,
+        categoryId: message.categoryId,
+      });
+    } catch {
+      pendingAdds.delete(requestId);
+      respond({ ok: false, error: 'The desktop connection is unavailable.' });
+      return;
+    }
+    setTimeout(() => {
+      pendingAdds.delete(requestId);
+      if (!finished) {
+        finished = true;
+        respond({ ok: false, error: 'Open LockIN and try again.' });
+      }
+    }, 7000);
+    return true;
+  }
+  if (message.type === 'update_extension') {
+    if (port) {
+      if (isFirefox) {
+        respond({
+          ok: false,
+          error:
+            'Use the Firefox package prepared by the desktop app. Signed Firefox releases update through Firefox; temporary add-ons must be reloaded in about:debugging.',
+        });
+        return;
+      }
+      const updateError = updateCompatibilityError(
+        desktopVersion,
+        chrome.runtime.getManifest().version,
+      );
+      if (updateError) {
+        chrome.storage.local.set({ updateError });
+        respond({ ok: false, error: updateError });
+        return;
+      }
+      port.postMessage({
+        type: 'update_extension',
+        browser: isFirefox ? 'firefox' : 'chrome',
+      });
+      respond({ ok: true });
+    } else respond({ ok: false, error: 'Connect the desktop app to update.' });
+    return;
+  }
+  if (message.type === 'test_protection') {
+    if (port) {
+      port.postMessage({ type: 'begin_test' });
+      respond({ ok: true });
+    } else respond({ ok: false, error: 'Connect the desktop app first.' });
+    return;
+  }
+  if (message.type === 'reconnect') {
+    connectionEpoch++;
+    port?.disconnect();
+    port = null;
+    applied = false;
+    clearInterval(heartbeatTimer);
+    clearTimeout(reconnectTimer);
+    chrome.storage.local.set({ connected: false });
+    connect();
+    respond({ ok: true });
+  }
+});
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() =>
+    chrome.contextMenus.create({
+      id: 'lockin-add',
+      title: 'Add this website to LockIN',
+      contexts: ['page'],
+    }),
+  );
+});
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === 'lockin-add' && tab?.id) {
+    await chrome.action.openPopup();
+  }
+});
+initialize().catch((error) =>
+  chrome.storage.local.set({ connected: false, error: String(error) }),
+);

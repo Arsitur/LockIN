@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "progressive-friction",
+  "version": "1.0.0",
+  "name": "Progressive Friction",
+  "description": "Increase the delay on repeat visits and reset it after a quiet period.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

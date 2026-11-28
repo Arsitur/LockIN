@@ -1,3 +1,10 @@
+import {
+  coverageFingerprint,
+  getBlockedDomains,
+  makeSiteRules,
+  getSiteRules,
+  keywordRules,
+} from '../extension/rules.js';
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -49,18 +56,28 @@ try {
     type: 'sync',
     applied: false,
     supportsSessions: true,
+    protocolVersion: 5,
   });
   assert.equal(initial.type, 'state');
   assert.equal(initial.state.version, 1);
   assert.equal(initial.state.sites.length, 8);
-  assert.equal(initial.protocolVersion, 2);
+  assert.equal(initial.protocolVersion, 5);
   assert.deepEqual(initial.state.sessions, []);
   assert.equal(initial.state.session, null);
   const synced = await request({
     type: 'sync',
     applied: true,
     supportsSessions: true,
+    protocolVersion: 5,
     extensionVersion: initial.extensionVersion,
+    report: {
+      fingerprint: coverageFingerprint(initial.state),
+      domains: getBlockedDomains(initial.state),
+      domainRules: makeSiteRules(getSiteRules(initial.state)).length,
+      keywordRules: keywordRules(initial.state).length,
+      warnings: [],
+      rulesVerified: true,
+    },
   });
   assert.equal(synced.type, 'state');
   // The host flushes its response before writing the heartbeat; wait for that I/O.
@@ -95,6 +112,32 @@ try {
     await readFile(join(update.bundle.path, 'bridge-health.js'), 'utf8'),
     /will not be downgraded/,
   );
+  for (const file of [
+    'manifest.json',
+    'background.js',
+    'rules.js',
+    'schedules.js',
+    'popup.js',
+    'content.js',
+    'content.css',
+    'plugin-host.js',
+    'plugin-rules.js',
+    'image-settings.json',
+    'focus-settings.json',
+    'focus-options.js',
+    'focus-navigation.js',
+    'focus-tracker.js',
+    'focus-content.js',
+    'focus-content.css',
+    'firefox-background.js',
+    'manifest.firefox.json',
+  ]) {
+    assert.equal(
+      await readFile(join(update.bundle.path, file), 'utf8'),
+      await readFile(resolve('extension', file), 'utf8'),
+      `The packaged ${file} must match the final companion source`,
+    );
+  }
   const manifestPath = join(update.bundle.path, 'manifest.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
   manifest.version = '9.0.0';

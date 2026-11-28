@@ -43,11 +43,9 @@ async function end(page: Page, name: string) {
     .click();
 }
 const row = (page: Page, name: string) =>
-  page
-    .locator('.website-row')
-    .filter({
-      has: page.getByRole('button', { name: `Select ${name}`, exact: true }),
-    });
+  page.locator('.website-row').filter({
+    has: page.getByRole('button', { name: `Select ${name}`, exact: true }),
+  });
 
 test('category timers run concurrently and overlapping site timers stay independent', async ({
   page,
@@ -101,8 +99,12 @@ test('category filters and protection are configured independently and locked on
   page,
 }) => {
   await seed(page, (s) => (s.settings.testMode = false));
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
     .getByRole('button', { name: 'Filtering & protection', exact: true })
     .click();
   await page
@@ -112,8 +114,12 @@ test('category filters and protection are configured independently and locked on
   await page.getByRole('button', { name: 'Add words', exact: true }).click();
   await page.getByRole('button', { name: /Overview/ }).click();
   await start(page, 'Social media', 25);
-  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
     .getByRole('button', { name: 'Filtering & protection', exact: true })
     .click();
   await expect(
@@ -123,8 +129,13 @@ test('category filters and protection are configured independently and locked on
     }),
   ).toBeDisabled();
   await page
-    .getByLabel('Category', { exact: true })
-    .selectOption('entertainment');
+    .locator('.category-nav')
+    .getByRole('button', { name: /Entertainment/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
+    .click();
   await expect(
     page.getByRole('switch', {
       name: 'Enable URL keyword filter',
@@ -138,12 +149,22 @@ test('category filters and protection are configured independently and locked on
   await page.getByLabel('New URL keywords').fill('entertainment-only');
   await page.getByRole('button', { name: 'Add words', exact: true }).click();
   await page
-    .getByRole('button', { name: 'Unlock protection', exact: true })
+    .locator('.category-nav')
+    .getByRole('button', { name: /Social media/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
     .click();
   await expect(page.getByLabel('Unlock waiting period')).toBeDisabled();
   await page
-    .getByLabel('Category', { exact: true })
-    .selectOption('entertainment');
+    .locator('.category-nav')
+    .getByRole('button', { name: /Entertainment/ })
+    .click();
+  await page
+    .locator('.category-workspace-tabs')
+    .getByRole('button', { name: 'Filtering & protection', exact: true })
+    .click();
   await expect(page.getByLabel('Unlock waiting period')).toBeEnabled();
   await page.getByLabel('Unlock waiting period').selectOption('5');
   const stored = await page.evaluate(() =>

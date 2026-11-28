@@ -1,0 +1,13 @@
+{
+  "apiVersion": 1,
+  "id": "infinite-scroll-killer",
+  "version": "1.0.0",
+  "name": "Infinite Scroll Killer",
+  "description": "Pause supported feeds on Reddit, X, Instagram and YouTube until you choose Load more.",
+  "runtime": "focus-tools-v1",
+  "author": "LockIN",
+  "license": "MIT",
+  "hosts": [],
+  "selectors": [],
+  "assets": []
+}

@@ -1,0 +1,20 @@
+# LockIN 1.6.0 verification
+
+Validated locally on Windows, 2026-11-09.
+
+- Final Svelte/TypeScript diagnostics: zero errors and warnings.
+- Final full Playwright run: **71 passed**, including the real native bridge case and the gated local-model/browser case. Existing website/app controls, selection, undo, schedules, profiles, backups, updates, and matching checks remain covered.
+- Final Rust suite: **29 passed, 1 intentionally ignored process fixture**. New cases cover data-package validation, path/code rejection, plugin-only categories, plugin protection, and invalid sensitivity. The process fixture is exercised by guard integration tests.
+- Native desktop smoke passed, including independent local-package installation, checksum-verified assets, a plugin-only timer, protection against disabling/uninstalling during a regular lock, successful removal after unlock, and repairing a deliberately damaged cached model. Existing native executable guard and session protection checks also passed. A single-clock session deadline calculation fixes the prior one-millisecond duration discrepancy.
+- Real Chromium/native-host integration classified non-sensitive geometric test images with a deterministic five-class fixture to verify concealment. It covered cross-origin and dynamically inserted images, CSS backgrounds, page-rule hiding, true pixelation, hiding, unmodified src values, and restoration at expiry. The actual pinned NSFWJS model was then loaded, verified, and used for local inference; a new tab continued classifying from the verified cache after the desktop connection was forcibly disconnected, and its lock expired correctly offline.
+- Real Firefox 159.0.1 on Windows passed native pairing, domain/path exceptions, keyword network blocking, the normal Protection Center control/block canary, and actual local NSFWJS model inference. This was repeated against the final production executable. Tests used a temporary Firefox profile and a uniquely named native-host registration, both removed afterward.
+- Firefox package lint: **0 errors, 0 notices, 0 warnings**. The unsigned XPI declares its stable add-on ID, Firefox desktop 142+ minimum, and no data collection. Signing source and instructions are supplied separately. The owner explicitly chose preparation for later signing; no AMO account, signing request, upload, or public listing was made.
+- Production Vite and Windows NSIS builds succeeded. Installer and executable product versions are **1.6.0**. The final executable passed native protocol 5, applied-policy acknowledgement, exact embedded companion-file verification (including content/model runtime and Firefox bundle), component preparation, and downgrade rejection.
+- All companion archive files match the final extension source. The standalone model package's individual files match the pinned SHA-256 values. Release SHA-256 digests were recomputed for all seven packages and verified. ZIP entries use fixed timestamps for reproducible plugin archives.
+- The element count has its own padded row. Plugins, category configuration, and layout were visually inspected; category controls have no document horizontal overflow at 800×650. Previews are in previews-1.6.0. New sliders and checkbox use the application accent.
+
+Image tests used geometric, non-sensitive fixtures; no explicit image was fetched. No user image/prediction was uploaded to an analysis service. Tests did not modify the real browser profile, user's active timers, system clipboard, completion sound, or optional firewall service. Native UI tests used a separate app identity and temporary data. The installer was built, not installed; no GitHub release was published.
+
+The detector can misclassify images and does not scan video streams, restricted browser pages, inaccessible frames/closed shadow roots, or arbitrary canvas drawings. Pending/unreadable images stay concealed on supported image elements while the category filter is active. Standard Firefox permanent installation still requires Mozilla signing; the supplied XPI is intentionally unsigned.
+
+See README-1.6.0.md, Firefox-signing-1.6.0.md, plugins/README.md, and SHA256SUMS-1.6.0.txt.
